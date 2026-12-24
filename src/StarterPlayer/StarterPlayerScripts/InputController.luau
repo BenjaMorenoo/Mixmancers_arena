@@ -1,10 +1,11 @@
 --!strict
--- Lee el ataque, calcula hacia dónde apunta la mira y pide lanzar al servidor.
+-- Lee los cuatro hechizos, calcula hacia dónde van y pide lanzarlos al servidor.
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CombatConfig"))
 local SpellConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("SpellConfig"))
 local SpellMath = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SpellMath"))
 local EffectsController = require(script.Parent:WaitForChild("EffectsController"))
@@ -61,6 +62,25 @@ local function getAimPoint(origin: Vector3, range: number): Vector3
 	return origin + direction.Unit * math.max(direction.Magnitude, MIN_AIM_DISTANCE)
 end
 
+-- Hacia donde camina el personaje; si está quieto, hacia donde mira la cámara.
+local function getBlinkTarget(character: Model, range: number): Vector3?
+	local feet = SpellMath.getFeet(character)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not feet or not humanoid then
+		return nil
+	end
+	local direction = humanoid.MoveDirection
+	if direction.Magnitude < 0.1 then
+		direction = workspace.CurrentCamera.CFrame.LookVector * Vector3.new(1, 0, 1)
+	end
+	return feet + direction.Unit * range
+end
+
+local function request(spellId: string, target: Vector3)
+	lastCastId += 1
+	castSpell:FireServer(spellId, lastCastId, target)
+end
+
 local function cast(spellId: string)
 	local spell = SpellConfig[spellId]
 	local character = getLivingCharacter()
@@ -69,6 +89,20 @@ local function cast(spellId: string)
 		return
 	end
 	readyAt[spellId] = now + spell.Cooldown
+
+	if spell.Kind == "Shield" then
+		EffectsController.shield(localPlayer.UserId, character, spell)
+		request(spellId, Vector3.zero)
+		return
+	elseif spell.Kind == "Blink" then
+		-- Solo el servidor mueve al personaje: comprueba muros y distancia.
+		local target = getBlinkTarget(character, spell.Range)
+		if target then
+			request(spellId, target)
+		end
+		return
+	end
+
 	EffectsController.charge(character, spell)
 
 	-- La solicitud sale al terminar el lanzamiento, con la mira de ese instante,
@@ -81,9 +115,8 @@ local function cast(spellId: string)
 	-- Se envía el punto y no la dirección: por la latencia, el servidor ve al
 	-- personaje algo atrás, y así el tiro llega igual a donde estaba la mira.
 	local aimPoint = getAimPoint(origin, spell.Range)
-	lastCastId += 1
-	EffectsController.launch(localPlayer.UserId, lastCastId, spell, origin, (aimPoint - origin).Unit)
-	castSpell:FireServer(spellId, aimPoint, lastCastId)
+	request(spellId, aimPoint)
+	EffectsController.launch(localPlayer.UserId, lastCastId, spellId, origin, (aimPoint - origin).Unit)
 end
 
 -- Segundos que faltan para poder lanzar de nuevo.
@@ -95,13 +128,19 @@ function InputController.start()
 	arenaParams = SpellMath.getArenaParams()
 
 	local context = ReplicatedStorage:WaitForChild("Inputs"):WaitForChild("CombatContext")
-	context:WaitForChild("PrimaryAttack").Pressed:Connect(function()
-		cast("Fireball")
-	end)
+	for _, slot in CombatConfig.Loadout do
+		context:WaitForChild(slot.Action).Pressed:Connect(function()
+			cast(slot.SpellId)
+		end)
+	end
 
 	spellEffect.OnClientEvent:Connect(function(kind: string, data: any)
 		if kind == "Rejected" then
-			EffectsController.cancel(localPlayer.UserId, data.castId)
+			if SpellConfig[data.spellId].Kind == "Shield" then
+				EffectsController.cancelShield(localPlayer.UserId)
+			else
+				EffectsController.cancel(localPlayer.UserId, data.castId)
+			end
 			readyAt[data.spellId] = os.clock() + data.remaining
 		end
 	end)

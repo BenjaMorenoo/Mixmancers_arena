@@ -1,5 +1,5 @@
 --!strict
--- Valida cada lanzamiento, simula el proyectil y aplica el daño.
+-- Valida cada lanzamiento, simula los proyectiles y aplica sus efectos.
 -- Del cliente solo se usa el punto al que apunta; el origen y la dirección los
 -- calcula el servidor.
 
@@ -10,7 +10,10 @@ local RunService = game:GetService("RunService")
 local CombatConfig = require(ReplicatedStorage.Config.CombatConfig)
 local SpellConfig = require(ReplicatedStorage.Config.SpellConfig)
 local SpellMath = require(ReplicatedStorage.Shared.SpellMath)
+local BlinkService = require(script.Parent.BlinkService)
+local ComboService = require(script.Parent.ComboService)
 local HealthService = require(script.Parent.HealthService)
+local StatusService = require(script.Parent.StatusService)
 
 -- El punto apuntado se mide desde la cámara, algo más lejos que el alcance.
 local AIM_DISTANCE_MARGIN = 20
@@ -27,6 +30,7 @@ type Caster = {
 type Projectile = {
 	caster: Player,
 	castId: number,
+	spellId: string,
 	spell: SpellConfig.Spell,
 	position: Vector3,
 	direction: Vector3,
@@ -72,48 +76,20 @@ local function isCastId(value: unknown): boolean
 	return type(value) == "number" and value >= 1 and value <= 2 ^ 31 and value % 1 == 0
 end
 
-castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, aimPoint: unknown, castId: unknown)
-	-- Una solicitud ya en camino puede llegar después de PlayerRemoving.
-	if not player.Parent then
-		return
-	end
-	local now = os.clock()
-	local caster = getCaster(player)
-	if not consumeRequest(caster, now) then
-		return
-	end
-	if type(spellId) ~= "string" or typeof(aimPoint) ~= "Vector3" or not isCastId(castId) then
-		return
-	end
+-- Cada función devuelve si el hechizo llegó a lanzarse.
+local function launchProjectile(player: Player, character: Model, spellId: string, castId: number, target: Vector3): boolean
 	local spell = SpellConfig[spellId]
-	if not spell then
-		return
+	local origin = SpellMath.getCastOrigin(character)
+	local direction = origin and getDirection(origin, target, spell.Range)
+	if not origin or not direction then
+		return false
 	end
-
-	local character = HealthService.getLivingCharacter(player)
-	local origin = character and SpellMath.getCastOrigin(character)
-	local readyAt = caster.readyAt[spellId] or 0
-	if not origin or now < readyAt - CombatConfig.CooldownTolerance then
-		spellEffect:FireClient(player, "Rejected", {
-			castId = castId,
-			spellId = spellId,
-			remaining = math.max(0, readyAt - now),
-		})
-		return
-	end
-
-	local direction = getDirection(origin, aimPoint, spell.Range)
-	if not direction then
-		return
-	end
-
-	-- Se suma desde readyAt para que la tolerancia no acelere el ritmo.
-	caster.readyAt[spellId] = math.max(now, readyAt) + spell.Cooldown
+	-- La protección al aparecer se pierde solo al atacar.
 	HealthService.removeProtection(player)
-
 	table.insert(projectiles, {
 		caster = player,
-		castId = castId :: number,
+		castId = castId,
+		spellId = spellId,
 		spell = spell,
 		position = origin,
 		direction = direction,
@@ -126,7 +102,82 @@ castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, aimPo
 		origin = origin,
 		direction = direction,
 	})
+	return true
+end
+
+local function raiseShield(player: Player, character: Model, spellId: string): boolean
+	StatusService.shield(character, SpellConfig[spellId].Duration :: number)
+	spellEffect:FireAllClients("Shield", { casterId = player.UserId, spellId = spellId })
+	return true
+end
+
+local function blink(player: Player, character: Model, spellId: string, target: Vector3): boolean
+	local from, to = BlinkService.blink(character, target, SpellConfig[spellId].Range)
+	if not from then
+		return false
+	end
+	spellEffect:FireAllClients("Blink", { casterId = player.UserId, spellId = spellId, from = from, to = to })
+	return true
+end
+
+-- `target` es el punto apuntado o el destino del destello. El escudo lo ignora.
+castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, castId: unknown, target: unknown)
+	-- Una solicitud ya en camino puede llegar después de PlayerRemoving.
+	if not player.Parent then
+		return
+	end
+	local now = os.clock()
+	local caster = getCaster(player)
+	if not consumeRequest(caster, now) then
+		return
+	end
+	if type(spellId) ~= "string" or typeof(target) ~= "Vector3" or not isCastId(castId) then
+		return
+	end
+	local spell = SpellConfig[spellId]
+	if not spell then
+		return
+	end
+
+	local character = HealthService.getLivingCharacter(player)
+	local readyAt = caster.readyAt[spellId] or 0
+	local wasCast = false
+	if character and now >= readyAt - CombatConfig.CooldownTolerance then
+		if spell.Kind == "Projectile" then
+			wasCast = launchProjectile(player, character, spellId, castId :: number, target)
+		elseif spell.Kind == "Shield" then
+			wasCast = raiseShield(player, character, spellId)
+		elseif spell.Kind == "Blink" then
+			wasCast = blink(player, character, spellId, target)
+		end
+	end
+
+	if wasCast then
+		-- Se suma desde readyAt para que la tolerancia no acelere el ritmo.
+		caster.readyAt[spellId] = math.max(now, readyAt) + spell.Cooldown
+	else
+		spellEffect:FireClient(player, "Rejected", {
+			castId = castId,
+			spellId = spellId,
+			remaining = math.max(0, readyAt - now),
+		})
+	end
 end)
+
+-- Aplica un impacto. Devuelve el daño hecho y si el escudo lo anuló.
+local function hitPlayer(victim: Player, spell: SpellConfig.Spell): (number, boolean)
+	local character = HealthService.getLivingCharacter(victim)
+	if not character or HealthService.isProtected(victim) then
+		return 0, false
+	end
+	if StatusService.consumeShield(character) then
+		return 0, true
+	end
+	if spell.Slow then
+		StatusService.slow(character, spell.Slow.Fraction, spell.Slow.Duration)
+	end
+	return HealthService.damage(victim, spell.Damage), false
+end
 
 -- Avanza un proyectil. Devuelve true cuando termina.
 local function step(projectile: Projectile, dt: number): boolean
@@ -151,14 +202,24 @@ local function step(projectile: Projectile, dt: number): boolean
 	end
 
 	if hitFraction then
-		local damage = if victim then HealthService.damage(victim, projectile.spell.Damage) else 0
+		local position = origin + displacement * hitFraction
+		local damage, blocked = 0, false
+		if victim then
+			damage, blocked = hitPlayer(victim, projectile.spell)
+		end
 		spellEffect:FireAllClients("Impact", {
 			casterId = projectile.caster.UserId,
 			castId = projectile.castId,
-			position = origin + displacement * hitFraction,
+			spellId = projectile.spellId,
+			position = position,
 			victimId = if victim then victim.UserId else nil,
 			damage = damage,
+			blocked = blocked,
 		})
+		-- Un hechizo anulado por el escudo no deja rastro ni mezcla.
+		if projectile.spell.Element and not blocked then
+			ComboService.onImpact(projectile.caster, projectile.spell.Element, position, projectile.direction)
+		end
 		return true
 	end
 

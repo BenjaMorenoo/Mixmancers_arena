@@ -1,4 +1,4 @@
--- Prepara el lugar de Studio para la etapa 1: remotos, controles, interfaz y
+-- Prepara el lugar de Studio para la etapa 2: remotos, controles, interfaz y
 -- arena de bloques grises. Se ejecuta en modo edición, desde la barra de
 -- comandos. Se puede repetir: reemplaza solo lo que él mismo crea.
 
@@ -36,10 +36,16 @@ create("RemoteEvent", { Name = "SpellEffect", Parent = remotes })
 replace(ReplicatedStorage, "Inputs")
 local inputs = create("Folder", { Name = "Inputs", Parent = ReplicatedStorage })
 local context = create("InputContext", { Name = "CombatContext", Priority = 2000, Parent = inputs })
-local attack = create("InputAction", { Name = "PrimaryAttack", Type = Enum.InputActionType.Bool, Parent = context })
-create("InputBinding", { Name = "MouseBinding", KeyCode = Enum.KeyCode.MouseLeftButton, Parent = attack })
-create("InputBinding", { Name = "GamepadBinding", KeyCode = Enum.KeyCode.ButtonR2, Parent = attack })
-create("InputBinding", { Name = "TouchBinding", Parent = attack }) -- CombatHUD le asigna el botón
+local function createSpellAction(name, pcBindingName, pcKey, gamepadKey)
+	local action = create("InputAction", { Name = name, Type = Enum.InputActionType.Bool, Parent = context })
+	create("InputBinding", { Name = pcBindingName, KeyCode = pcKey, Parent = action })
+	create("InputBinding", { Name = "GamepadBinding", KeyCode = gamepadKey, Parent = action })
+	create("InputBinding", { Name = "TouchBinding", Parent = action }) -- CombatHUD le asigna el botón
+end
+createSpellAction("PrimaryAttack", "MouseBinding", Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR2)
+createSpellAction("SecondaryAttack", "KeyboardBinding", Enum.KeyCode.Q, Enum.KeyCode.ButtonL2)
+createSpellAction("Defense", "KeyboardBinding", Enum.KeyCode.E, Enum.KeyCode.ButtonL1)
+createSpellAction("Mobility", "KeyboardBinding", Enum.KeyCode.F, Enum.KeyCode.ButtonR1)
 local look = create("InputAction", { Name = "Look", Type = Enum.InputActionType.Direction2D, Parent = context })
 create("InputBinding", { Name = "GamepadBinding", KeyCode = Enum.KeyCode.Thumbstick2, Parent = look })
 
@@ -112,4 +118,4 @@ for turn = 0, 3 do
 end
 arena.Parent = workspace
 
-print("Mixmancers: lugar preparado para la etapa 1")
+print("Mixmancers: lugar preparado para la etapa 2")

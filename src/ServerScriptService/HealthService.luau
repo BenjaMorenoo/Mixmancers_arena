@@ -62,10 +62,15 @@ function HealthService.removeProtection(player: Player)
 	end
 end
 
+function HealthService.isProtected(player: Player): boolean
+	local state = getLivingState(player)
+	return state ~= nil and state.shield ~= nil and state.shield.Parent ~= nil
+end
+
 -- Devuelve el daño aplicado: 0 si está protegido o eliminado.
 function HealthService.damage(victim: Player, amount: number): number
 	local state = getLivingState(victim)
-	if not state or (state.shield and state.shield.Parent) then
+	if not state or HealthService.isProtected(victim) then
 		return 0
 	end
 	local applied = math.min(amount, state.humanoid.Health)

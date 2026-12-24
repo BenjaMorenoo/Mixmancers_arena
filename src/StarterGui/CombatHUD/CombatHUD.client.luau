@@ -1,5 +1,5 @@
 --!strict
--- Mira, vida, recarga y botón de ataque para celular.
+-- Mira, vida y los cuatro hechizos con su recarga.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,7 +13,6 @@ local localPlayer = Players.LocalPlayer
 local gui = script.Parent
 local InputController = require(localPlayer:WaitForChild("PlayerScripts"):WaitForChild("InputController"))
 
-local SPELL_ID = "Fireball"
 local HIT_FLASH_TIME = 0.15
 local HIT_COLOR = Color3.fromRGB(255, 70, 60)
 local DARK = Color3.fromRGB(25, 22, 35)
@@ -81,37 +80,53 @@ local healthText = create("TextLabel", {
 	Parent = healthBar,
 })
 
--- Hechizo. En celular es el botón de ataque; en PC y control solo informa.
-local spellButton = create("TextButton", {
-	Name = "PrimaryAttack",
-	AnchorPoint = Vector2.new(1, 1),
-	BackgroundColor3 = SpellConfig[SPELL_ID].Color,
-	AutoButtonColor = false,
-	ClipsDescendants = true,
-	Text = "",
-	Parent = safeGui,
-})
-local cooldownCover = create("Frame", {
-	Name = "Cooldown",
-	AnchorPoint = Vector2.new(0, 1),
-	Position = UDim2.fromScale(0, 1),
-	BackgroundColor3 = DARK,
-	BackgroundTransparency = 0.3,
-	Parent = spellButton,
-})
-local spellText = create("TextLabel", {
-	Name = "Label",
-	Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBold,
-	TextSize = 16,
-	TextWrapped = true,
-	TextColor3 = Color3.new(1, 1, 1),
-	ZIndex = 2,
-	Parent = spellButton,
-})
-round(spellButton, UDim.new(0, 12))
-round(cooldownCover, UDim.new(0, 12))
+-- Hechizos. En celular son botones; en PC y control solo informan.
+type Slot = { action: string, spellId: string, button: TextButton, cover: Frame, key: TextLabel, label: TextLabel }
+
+local slots: { Slot } = {}
+for _, entry in CombatConfig.Loadout do
+	local spell = SpellConfig[entry.SpellId]
+	local button = create("TextButton", {
+		Name = entry.Action,
+		AnchorPoint = Vector2.new(1, 1),
+		BackgroundColor3 = spell.Color,
+		AutoButtonColor = false,
+		ClipsDescendants = true,
+		Text = "",
+		Parent = safeGui,
+	})
+	local cover = create("Frame", {
+		Name = "Cooldown",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		BackgroundColor3 = DARK,
+		BackgroundTransparency = 0.3,
+		Parent = button,
+	})
+	local text = {
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		TextColor3 = Color3.new(1, 1, 1),
+		TextStrokeTransparency = 0.5,
+		ZIndex = 2,
+		Parent = button,
+	}
+	local key = create("TextLabel", text)
+	key.Name = "Key"
+	local label = create("TextLabel", text)
+	label.Name = "Label"
+	label.Text = spell.ShortName
+	round(button, UDim.new(0, 12))
+	round(cover, UDim.new(0, 12))
+	table.insert(slots, {
+		action = entry.Action,
+		spellId = entry.SpellId,
+		button = button,
+		cover = cover,
+		key = key,
+		label = label,
+	})
+end
 
 local deathText = create("TextLabel", {
 	Name = "Respawning",
@@ -127,36 +142,75 @@ local deathText = create("TextLabel", {
 	Parent = gui,
 })
 
-local inputLabel = ""
+-- Tecla o botón de cada acción, para mostrarlo en pantalla.
+local KEY_NAMES = {
+	[Enum.PreferredInput.KeyboardAndMouse] = {
+		PrimaryAttack = "Clic", SecondaryAttack = "Q", Defense = "E", Mobility = "F",
+	},
+	[Enum.PreferredInput.Gamepad] = {
+		PrimaryAttack = "R2", SecondaryAttack = "L2", Defense = "L1", Mobility = "R1",
+	},
+}
+
+-- Posición (desde la esquina inferior derecha) y tamaño de cada botón táctil.
+-- Rodean el botón de salto de Roblox, que cambia de tamaño según la pantalla.
+local SMALL_TOUCH = {
+	PrimaryAttack = { -115, -30, 96 },
+	SecondaryAttack = { -115, -136, 64 },
+	Defense = { -189, -136, 64 },
+	Mobility = { -28, -110, 64 },
+}
+local LARGE_TOUCH = {
+	PrimaryAttack = { -200, -90, 140 },
+	SecondaryAttack = { -200, -242, 88 },
+	Defense = { -300, -242, 88 },
+	Mobility = { -66, -224, 88 },
+}
+local SLOT_SIZE = 68
+local SLOT_GAP = 8
 
 local function updateLayout()
 	local preferred = UserInputService.PreferredInput
 	local isTouch = preferred == Enum.PreferredInput.Touch
-	if isTouch then
-		-- Queda a la izquierda del botón de salto de Roblox, que cambia de
-		-- tamaño según la pantalla.
-		local viewport = workspace.CurrentCamera.ViewportSize
-		local isSmall = math.min(viewport.X, viewport.Y) <= 500
-		spellButton.Size = if isSmall then UDim2.fromOffset(96, 96) else UDim2.fromOffset(140, 140)
-		spellButton.Position = if isSmall then UDim2.new(1, -115, 1, -30) else UDim2.new(1, -200, 1, -90)
-		inputLabel = "Fuego"
-	else
-		spellButton.Size = UDim2.fromOffset(72, 72)
-		spellButton.Position = UDim2.new(1, -24, 1, -24)
-		inputLabel = if preferred == Enum.PreferredInput.Gamepad then "R2" else "Clic"
+	local viewport = workspace.CurrentCamera.ViewportSize
+	local touch = if math.min(viewport.X, viewport.Y) <= 500 then SMALL_TOUCH else LARGE_TOUCH
+	local keys = KEY_NAMES[preferred] or KEY_NAMES[Enum.PreferredInput.KeyboardAndMouse]
+
+	-- En pantallas angostas la fila de hechizos llega al centro: la vida sube.
+	local isCramped = not isTouch and viewport.X < 1000
+	healthBar.Position = UDim2.new(0.5, 0, 1, if isCramped then -24 - SLOT_SIZE - SLOT_GAP else -24)
+
+	for index, slot in slots do
+		local button = slot.button
+		if isTouch then
+			local place = touch[slot.action]
+			button.Position = UDim2.new(1, place[1], 1, place[2])
+			button.Size = UDim2.fromOffset(place[3], place[3])
+		else
+			button.Position = UDim2.new(1, -24 - (#slots - index) * (SLOT_SIZE + SLOT_GAP), 1, -24)
+			button.Size = UDim2.fromOffset(SLOT_SIZE, SLOT_SIZE)
+		end
+		button.Active = isTouch
+		button.Interactable = isTouch
+
+		slot.key.Visible = not isTouch
+		slot.key.Text = keys[slot.action]
+		slot.key.TextSize = 20
+		slot.key.Size = UDim2.fromScale(1, 0.62)
+		slot.label.TextSize = if isTouch then 14 else 12
+		slot.label.Position = UDim2.fromScale(0, if isTouch then 0 else 0.6)
+		slot.label.Size = UDim2.fromScale(1, if isTouch then 1 else 0.35)
 	end
-	spellButton.Active = isTouch
-	spellButton.Interactable = isTouch
 end
 
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateLayout)
 workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateLayout)
 updateLayout()
 
-ReplicatedStorage:WaitForChild("Inputs")
-	:WaitForChild("CombatContext")
-	:WaitForChild("PrimaryAttack")
-	:WaitForChild("TouchBinding").UIButton = spellButton
+local context = ReplicatedStorage:WaitForChild("Inputs"):WaitForChild("CombatContext")
+for _, slot in slots do
+	context:WaitForChild(slot.action):WaitForChild("TouchBinding").UIButton = slot.button
+end
 
 local lastHit = -math.huge
 ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SpellEffect").OnClientEvent:Connect(
@@ -191,7 +245,10 @@ RunService.RenderStepped:Connect(function()
 	crosshair.BackgroundColor3 = if isHit then HIT_COLOR else Color3.new(1, 1, 1)
 	crosshair.Size = if isHit then UDim2.fromOffset(12, 12) else UDim2.fromOffset(6, 6)
 
-	local cooldown = InputController.getCooldown(SPELL_ID)
-	cooldownCover.Size = UDim2.fromScale(1, cooldown / SpellConfig[SPELL_ID].Cooldown)
-	spellText.Text = if cooldown > 0 then string.format("%.1f", cooldown) else inputLabel
+	for _, slot in slots do
+		local spell = SpellConfig[slot.spellId]
+		local cooldown = InputController.getCooldown(slot.spellId)
+		slot.cover.Size = UDim2.fromScale(1, cooldown / spell.Cooldown)
+		slot.label.Text = if cooldown > 0 then string.format("%.1f", cooldown) else spell.ShortName
+	end
 end)

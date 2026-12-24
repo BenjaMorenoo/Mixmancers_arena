@@ -10,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CombatConfig"))
 local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig"))
 local SpellMath = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SpellMath"))
+local ComboEffects = require(script.Parent:WaitForChild("ComboEffects"))
 
 local config = CombatConfig.Camera
 local localPlayer = Players.LocalPlayer
@@ -83,6 +84,7 @@ local function applyAimAssist(dt: number, position: Vector3)
 				angle < bestAngle
 				and offset.Magnitude <= SpellConfig.Fireball.Range
 				and not workspace:Raycast(position, offset, arenaParams)
+				and not ComboEffects.isBlocked(position, center)
 			then
 				bestAngle, bestOffset = angle, offset
 			end

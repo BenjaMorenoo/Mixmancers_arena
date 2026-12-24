@@ -14,10 +14,21 @@ return {
 	-- Altura desde los pies de donde sale el hechizo.
 	CastHeight = 4,
 
+	-- Hechizo de cada acción, en el orden en que se muestran.
+	Loadout = {
+		{ Action = "PrimaryAttack", SpellId = "Fireball" },
+		{ Action = "SecondaryAttack", SpellId = "IceLance" },
+		{ Action = "Defense", SpellId = "ArcaneShield" },
+		{ Action = "Mobility", SpellId = "Blink" },
+	},
+
 	-- Solicitudes de hechizo que el servidor atiende por jugador.
 	MaxRequestsPerSecond = 10,
 	-- Margen de recarga para compensar variaciones de red.
 	CooldownTolerance = 0.1,
+	-- Studs extra que admite el destello: por la latencia, el servidor ve al
+	-- jugador algo más atrás de donde está.
+	BlinkTolerance = 4,
 
 	Camera = {
 		Height = 5, -- sobre los pies
