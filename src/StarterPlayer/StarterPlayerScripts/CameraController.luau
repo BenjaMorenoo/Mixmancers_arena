@@ -12,6 +12,7 @@ local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig")
 local RoundRules = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RoundRules"))
 local SpellMath = require(ReplicatedStorage.Shared:WaitForChild("SpellMath"))
 local ComboEffects = require(script.Parent:WaitForChild("ComboEffects"))
+local Options = require(script.Parent:WaitForChild("Options"))
 
 local config = CombatConfig.Camera
 local localPlayer = Players.LocalPlayer
@@ -29,6 +30,7 @@ local lookTouches: { [InputObject]: boolean } = {}
 local facedCharacter: Model? = nil
 local hiddenCharacter: Model? = nil
 local arenaParams: RaycastParams
+local facing: AlignOrientation? = nil
 
 local CameraController = {}
 
@@ -63,6 +65,7 @@ local function readInput(dt: number, lookAction: InputAction)
 	end
 	delta += touchDelta * config.TouchSensitivity
 	touchDelta = Vector2.zero
+	delta *= Options.values.Sensitivity
 
 	local maxPitch = math.rad(config.MaxPitch)
 	yaw = (yaw - delta.X) % (2 * math.pi)
@@ -101,6 +104,31 @@ local function applyAimAssist(dt: number, position: Vector3)
 	end
 end
 
+-- Gira al personaje hacia la mira. El giro automático de Roblox no sirve: solo sigue
+-- a la cámara con el mouse bloqueado al centro, así que falla en celular.
+local function faceAim(character: Model)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root then
+		return
+	end
+	if not facing or facing.Parent ~= root then
+		local attachment = Instance.new("Attachment")
+		attachment.Name = "AimAttachment"
+		attachment.Parent = root
+		local align = Instance.new("AlignOrientation")
+		align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+		align.Attachment0 = attachment
+		align.RigidityEnabled = true
+		align.Parent = root
+		facing = align
+	end
+	local align = facing :: AlignOrientation
+	humanoid.AutoRotate = false
+	align.CFrame = CFrame.fromOrientation(0, yaw, 0)
+	align.Enabled = humanoid.Health > 0
+end
+
 local function update(dt: number, lookAction: InputAction)
 	local camera = workspace.CurrentCamera
 	local character = localPlayer.Character
@@ -116,13 +144,12 @@ local function update(dt: number, lookAction: InputAction)
 		return
 	end
 	camera.CameraType = Enum.CameraType.Scriptable
-	gameSettings.RotationType = Enum.RotationType.CameraRelative
 
 	if facedCharacter ~= character then
 		-- Al aparecer se mira hacia donde apunta el personaje.
 		facedCharacter = character
-		local _, facing = character:GetPivot():ToOrientation()
-		yaw, pitch = facing, 0
+		local _, startYaw = character:GetPivot():ToOrientation()
+		yaw, pitch = startYaw, 0
 	end
 
 	readInput(dt, lookAction)
@@ -139,6 +166,7 @@ local function update(dt: number, lookAction: InputAction)
 
 	camera.CFrame = rotation + position
 	camera.Focus = CFrame.new(pivot)
+	faceAim(character)
 	setHidden(if distance < HIDE_DISTANCE then character else nil)
 end
 

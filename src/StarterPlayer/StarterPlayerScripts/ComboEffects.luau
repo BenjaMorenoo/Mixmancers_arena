@@ -1,28 +1,53 @@
 --!strict
--- Dibuja los rastros del piso y las nubes de vapor. La nube es opaca y no
--- depende de partículas, para que tape igual con cualquier calidad gráfica.
+-- Dibuja los rastros del piso y las nubes de vapor con los modelos de
+-- ReplicatedStorage.Assets. La nube es opaca y no depende de partículas, para que
+-- tape igual con cualquier calidad gráfica; las partículas solo suavizan su borde.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local ComboConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("ComboConfig"))
+local Options = require(script.Parent:WaitForChild("Options"))
+local SoundController = require(script.Parent:WaitForChild("SoundController"))
 
-local TRAIL_THICKNESS = 0.1
+local TRAIL_GROW_TIME = 0.2
 local TRAIL_FADE_TIME = 0.5
+local FIRE_LIGHT = 1.5
 
--- El núcleo tapa la vista; las bolas de alrededor le dan forma de nube.
+-- El modelo de la nube mide 12 de radio y es opaco hasta esta fracción de él.
+local CLOUD_MODEL_RADIUS = 12
 local CORE_SCALE = 0.88
-local PUFF_COUNT = 14
 local CLOUD_HEIGHT = 2
 local CLOUD_GROW_TIME = 0.25
 -- Dentro de la nube no se ve más allá de esta distancia.
 local VEIL_DISTANCE = 12
 local PARKED = CFrame.new(0, -500, 0)
 
-type TrailVisual = { disc: Part, icon: BillboardGui, label: TextLabel, element: string, age: number }
-type Puff = { part: Part, offset: Vector3, size: number }
-type Cloud = { puffs: { Puff }, center: Vector3, radius: number, duration: number, age: number, scale: number }
+local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
+local FLAKE_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds"
+local STEAM_RATE = 30
+
+type Piece = { part: MeshPart, size: Vector3, pivot: CFrame }
+type TrailVisual = {
+	pieces: { Piece },
+	flames: Piece?,
+	emitter: ParticleEmitter,
+	light: PointLight?,
+	element: string,
+	origin: CFrame,
+	age: number,
+}
+type CloudVisual = { body: Piece, wisps: Piece, steam: ParticleEmitter }
+type Cloud = {
+	visual: CloudVisual,
+	center: Vector3,
+	radius: number,
+	duration: number,
+	age: number,
+	scale: number,
+	color: Color3,
+}
 
 local localPlayer = Players.LocalPlayer
 local folder: Folder
@@ -30,66 +55,88 @@ local veil: Part
 local trails: { [number]: TrailVisual } = {}
 local freeTrails: { [string]: { TrailVisual } } = {}
 local clouds: { Cloud } = {}
-local freeClouds: { { Puff } } = {}
+local freeClouds: { CloudVisual } = {}
 local hiddenNames: { [Humanoid]: boolean } = {}
 
 local ComboEffects = {}
 
-local function createPart(shape: Enum.PartType): Part
-	local part = Instance.new("Part")
-	part.Shape = shape
+local function preparePart(part: BasePart)
 	part.Anchored = true
 	part.CanCollide = false
 	part.CanQuery = false
 	part.CanTouch = false
 	part.CastShadow = false
-	part.Material = Enum.Material.SmoothPlastic
-	part.TopSurface = Enum.SurfaceType.Smooth
-	part.BottomSurface = Enum.SurfaceType.Smooth
 	part.CFrame = PARKED
 	part.Parent = folder
-	return part
+end
+
+local function createPiece(name: string): Piece
+	local part = ReplicatedStorage:WaitForChild("Assets"):WaitForChild(name):Clone() :: MeshPart
+	preparePart(part)
+	return { part = part, size = part.Size, pivot = part.PivotOffset }
+end
+
+-- Pone la pieza con su origen en `origin`. PivotOffset no crece con el tamaño, así
+-- que se escala aquí.
+local function placePiece(piece: Piece, origin: CFrame, scale: Vector3)
+	piece.part.Size = (piece.size * scale):Max(Vector3.one * 0.05)
+	piece.part.CFrame = origin * (CFrame.new(piece.pivot.Position * scale) * piece.pivot.Rotation):Inverse()
 end
 
 local function createTrail(element: string): TrailVisual
 	local config = ComboConfig.Elements[element]
-	local diameter = ComboConfig.Trail.Radius * 2
-	local disc = createPart(Enum.PartType.Cylinder)
-	disc.Size = Vector3.new(TRAIL_THICKNESS, diameter, diameter)
-	disc.Color = config.Color
+	local isFire = element == "Fire"
+	local flames: Piece? = nil
+	local light: PointLight? = nil
+	local pieces: { Piece }
+	if isFire then
+		local newFlames = createPiece("FireTrailFlames")
+		pieces = { createPiece("FireTrailGround"), newFlames }
+		flames = newFlames
+		local newLight = Instance.new("PointLight")
+		newLight.Color = config.Color
+		newLight.Range = 14
+		newLight.Enabled = false
+		newLight.Parent = newFlames.part
+		light = newLight
+	else
+		pieces = { createPiece("IceTrail") }
+	end
 
-	-- El ícono distingue los rastros sin depender del color.
-	local icon = Instance.new("BillboardGui")
-	icon.Size = UDim2.fromScale(3.5, 3.5)
-	icon.StudsOffset = Vector3.new(0, 2.2, 0)
-	icon.LightInfluence = 0
-	icon.Adornee = disc
-	icon.Parent = disc
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundColor3 = Color3.fromRGB(25, 22, 35)
-	label.TextColor3 = Color3.new(1, 1, 1)
-	label.TextScaled = true
-	label.Text = config.Icon
-	label.Parent = icon
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(1, 0)
-	corner.Parent = label
-	local border = Instance.new("UIStroke")
-	border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	border.Color = config.Color
-	border.Thickness = 2
-	border.Parent = label
+	-- Brasas que suben, o copos que flotan sobre la escarcha.
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Texture = FLAKE_TEXTURE
+	emitter.Color = ColorSequence.new(config.Color)
+	emitter.LightEmission = if isFire then 1 else 0.4
+	emitter.Size = NumberSequence.new(if isFire then 0.35 else 0.5, 0)
+	emitter.Lifetime = NumberRange.new(0.6, 1.2)
+	emitter.Speed = if isFire then NumberRange.new(3, 6) else NumberRange.new(0.4, 1.2)
+	emitter.EmissionDirection = Enum.NormalId.Top
+	emitter.Enabled = false
+	emitter.Parent = pieces[#pieces].part
 
-	return { disc = disc, icon = icon, label = label, element = element, age = 0 }
+	return {
+		pieces = pieces,
+		flames = flames,
+		emitter = emitter,
+		light = light,
+		element = element,
+		origin = PARKED,
+		age = 0,
+	}
 end
 
 local function removeTrail(trailId: number)
 	local trail = trails[trailId]
 	if trail then
 		trails[trailId] = nil
-		trail.disc.CFrame = PARKED
-		trail.icon.Enabled = false
+		for _, piece in trail.pieces do
+			piece.part.CFrame = PARKED
+		end
+		if trail.light then
+			trail.light.Enabled = false
+		end
+		trail.emitter.Enabled = false
 		table.insert(freeTrails[trail.element], trail)
 	end
 end
@@ -98,44 +145,55 @@ local function addTrail(trailId: number, element: string, position: Vector3)
 	freeTrails[element] = freeTrails[element] or {}
 	local trail = table.remove(freeTrails[element]) or createTrail(element)
 	trail.age = 0
-	trail.icon.Enabled = true
-	-- Cada rastro queda a una altura algo distinta para que no parpadeen al
-	-- superponerse.
-	local height = TRAIL_THICKNESS / 2 + (trailId % 8) * 0.01
-	trail.disc.CFrame = CFrame.new(position + Vector3.new(0, height, 0)) * CFrame.Angles(0, 0, math.pi / 2)
+	trail.emitter.Rate = 22 * Options.values.Particles
+	trail.emitter.Enabled = true
+	if trail.light then
+		trail.light.Enabled = not Options.values.ReduceFlashes
+	end
+	-- Cada rastro queda girado y a una altura algo distinta: no se ven repetidos ni
+	-- parpadean al superponerse.
+	trail.origin = CFrame.new(position + Vector3.new(0, 0.02 + (trailId % 8) * 0.01, 0))
+		* CFrame.Angles(0, trailId * 2.4, 0)
 	trails[trailId] = trail
 end
 
-local function createPuffs(): { Puff }
-	local puffs = { { part = createPart(Enum.PartType.Ball), offset = Vector3.zero, size = CORE_SCALE * 2 } }
-	-- Espiral de Fibonacci: reparte las bolas de forma pareja en la esfera.
-	for index = 1, PUFF_COUNT do
-		local y = 1 - (index - 0.5) / PUFF_COUNT * 1.4
-		local ring = math.sqrt(1 - y * y)
-		local angle = index * 2.4
-		local size = 0.55 + (index % 3) * 0.1
-		table.insert(puffs, {
-			part = createPart(Enum.PartType.Ball),
-			offset = Vector3.new(math.cos(angle) * ring, y, math.sin(angle) * ring) * (1 - size / 2),
-			size = size,
-		})
-	end
-	return puffs
+local function createCloud(): CloudVisual
+	local body = createPiece("SteamCloud")
+	local steam = Instance.new("ParticleEmitter")
+	steam.Texture = SMOKE_TEXTURE
+	steam.Shape = Enum.ParticleEmitterShape.Sphere
+	steam.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface
+	steam.Size = NumberSequence.new(4, 7)
+	steam.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.3, 0.7),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	steam.Lifetime = NumberRange.new(0.8, 1.4)
+	steam.Speed = NumberRange.new(1, 3)
+	steam.Rotation = NumberRange.new(0, 360)
+	steam.RotSpeed = NumberRange.new(-25, 25)
+	steam.Enabled = false
+	steam.Parent = body.part
+	return { body = body, wisps = createPiece("SteamWisps"), steam = steam }
 end
 
 local function addCloud(comboId: string, position: Vector3)
 	local combo = ComboConfig.Combos[comboId]
-	local puffs = table.remove(freeClouds) or createPuffs()
-	for _, puff in puffs do
-		puff.part.Color = combo.Color
-	end
+	local visual = table.remove(freeClouds) or createCloud()
+	visual.body.part.Color = combo.Color
+	visual.wisps.part.Color = combo.Color
+	visual.steam.Rate = STEAM_RATE * Options.values.Particles
+	visual.steam.Enabled = true
+	SoundController.play(comboId, position)
 	table.insert(clouds, {
-		puffs = puffs,
+		visual = visual,
 		center = position + Vector3.new(0, CLOUD_HEIGHT, 0),
 		radius = combo.Radius,
 		duration = combo.Duration,
 		age = 0,
 		scale = 0,
+		color = combo.Color,
 	})
 end
 
@@ -145,6 +203,10 @@ function ComboEffects.isBlocked(from: Vector3, to: Vector3): boolean
 	for _, cloud in clouds do
 		local relative = cloud.center - from
 		local along = math.clamp(relative:Dot(segment) / math.max(segment:Dot(segment), 1e-6), 0, 1)
+		-- La nube no sigue bajo el piso.
+		if from.Y + segment.Y * along < cloud.center.Y - CLOUD_HEIGHT - 1 then
+			continue
+		end
 		if (relative - segment * along).Magnitude < cloud.radius * CORE_SCALE * cloud.scale then
 			return true
 		end
@@ -158,11 +220,22 @@ local function updateTrails(dt: number)
 		local remaining = ComboConfig.Trail.Duration - trail.age
 		if remaining <= 0 then
 			removeTrail(trailId)
-		else
-			local fade = 1 - math.min(1, remaining / TRAIL_FADE_TIME)
-			trail.disc.Transparency = 0.25 + 0.75 * fade
-			trail.label.TextTransparency = fade
-			trail.label.BackgroundTransparency = 0.2 + 0.8 * fade
+			continue
+		end
+		-- Brota desde el centro y al final se hunde en el piso.
+		local grow = math.min(1, trail.age / TRAIL_GROW_TIME)
+		local height = grow * math.min(1, remaining / TRAIL_FADE_TIME)
+		local width = 0.4 + 0.6 * grow
+		for _, piece in trail.pieces do
+			local flicker = 1
+			if piece == trail.flames then
+				local time = trail.age * 11 + trailId
+				flicker = 1 + 0.13 * math.sin(time) + 0.08 * math.sin(time * 2.3)
+			end
+			placePiece(piece, trail.origin, Vector3.new(width, height * flicker, width))
+		end
+		if trail.light then
+			trail.light.Brightness = FIRE_LIGHT * height
 		end
 	end
 end
@@ -170,34 +243,34 @@ end
 local function updateClouds(dt: number)
 	for index = #clouds, 1, -1 do
 		local cloud = clouds[index]
+		local visual = cloud.visual
 		cloud.age += dt
 		local remaining = cloud.duration - cloud.age
 		if remaining <= 0 then
-			for _, puff in cloud.puffs do
-				puff.part.CFrame = PARKED
-			end
-			table.insert(freeClouds, cloud.puffs)
+			visual.steam.Enabled = false
+			visual.body.part.CFrame = PARKED
+			visual.wisps.part.CFrame = PARKED
+			table.insert(freeClouds, visual)
 			table.remove(clouds, index)
 			continue
 		end
-		local scale = math.min(1, cloud.age / CLOUD_GROW_TIME, remaining / CLOUD_GROW_TIME)
-		if scale ~= cloud.scale then
-			cloud.scale = scale
-			for _, puff in cloud.puffs do
-				puff.part.Size = Vector3.one * math.max(0.05, puff.size * cloud.radius * scale)
-				puff.part.Position = cloud.center + puff.offset * cloud.radius * scale
-			end
-		end
+		cloud.scale = math.min(1, cloud.age / CLOUD_GROW_TIME, remaining / CLOUD_GROW_TIME)
+		local size = cloud.radius / CLOUD_MODEL_RADIUS * cloud.scale
+		-- La nube solo se hincha hacia afuera, para no destapar nada.
+		local swell = size * (1.015 + 0.015 * math.sin(cloud.age * 3))
+		-- Todo se escala desde el piso.
+		local floor = cloud.center - Vector3.new(0, CLOUD_HEIGHT * (1 - cloud.scale), 0)
+		placePiece(visual.body, CFrame.new(floor), Vector3.new(swell, size, swell))
+		placePiece(visual.wisps, CFrame.new(floor) * CFrame.Angles(0, cloud.age * 0.25, 0), Vector3.one * size)
 	end
 end
 
--- Las esferas no se ven desde adentro, así que con la cámara dentro de la nube
--- un velo tapa lo que está lejos.
+-- Con la cámara dentro de la nube, un velo tapa lo que está lejos.
 local function updateVeil()
 	local cameraCFrame = workspace.CurrentCamera.CFrame
 	for _, cloud in clouds do
 		if (cameraCFrame.Position - cloud.center).Magnitude < cloud.radius * cloud.scale then
-			veil.Color = cloud.puffs[1].part.Color
+			veil.Color = cloud.color
 			veil.CFrame = cameraCFrame * CFrame.new(0, 0, -VEIL_DISTANCE)
 			return
 		end
@@ -233,8 +306,10 @@ function ComboEffects.start()
 	folder = Instance.new("Folder")
 	folder.Name = "ComboEffects"
 	folder.Parent = workspace
-	veil = createPart(Enum.PartType.Block)
+	veil = Instance.new("Part")
 	veil.Name = "Veil"
+	veil.Material = Enum.Material.SmoothPlastic
+	preparePart(veil)
 	veil.Size = Vector3.new(70, 40, 0.2)
 
 	ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SpellEffect").OnClientEvent:Connect(

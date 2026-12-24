@@ -96,7 +96,7 @@ local function cast(spellId: string)
 	readyAt[spellId] = now + spell.Cooldown
 
 	if spell.Kind == "Shield" then
-		EffectsController.shield(localPlayer.UserId, character, spell)
+		EffectsController.shield(localPlayer.UserId, character, spellId)
 		request(spellId, Vector3.zero)
 		return
 	elseif spell.Kind == "Blink" then
@@ -108,7 +108,7 @@ local function cast(spellId: string)
 		return
 	end
 
-	EffectsController.charge(character, spell)
+	EffectsController.charge(character, spellId)
 
 	-- La solicitud sale al terminar el lanzamiento, con la mira de ese instante,
 	-- para que moverse mientras se lanza no desvíe el tiro.

@@ -10,6 +10,7 @@ local RoundConfig = require(ReplicatedStorage.Config.RoundConfig)
 local RoundRules = require(ReplicatedStorage.Shared.RoundRules)
 local HealthService = require(script.Parent.HealthService)
 local LoadoutService = require(script.Parent.LoadoutService)
+local OutfitService = require(script.Parent.OutfitService)
 local ScoreService = require(script.Parent.ScoreService)
 
 -- Evita que dos jugadores aparezcan a la vez en el mismo punto.
@@ -111,6 +112,7 @@ local function runPlayer(player: Player)
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		if ok and character and humanoid then
 			HealthService.register(player, character, humanoid, zone == "Arena")
+			OutfitService.equip(character)
 			session.loadedZone = zone
 			watchCharacter(player, session, character, humanoid)
 		elseif player.Parent then

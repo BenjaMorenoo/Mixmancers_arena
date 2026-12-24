@@ -1,6 +1,6 @@
 --!strict
--- Dibuja hechizos. Es solo visual: nada de aquí decide daño.
--- Las piezas se reutilizan en vez de crearse en cada lanzamiento.
+-- Dibuja hechizos y pide su sonido y su animación. Es solo visual: nada de aquí
+-- decide daño. Las piezas se reutilizan en vez de crearse en cada lanzamiento.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,118 +8,245 @@ local RunService = game:GetService("RunService")
 
 local SpellConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("SpellConfig"))
 local SpellMath = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SpellMath"))
+local Options = require(script.Parent:WaitForChild("Options"))
+local PoseController = require(script.Parent:WaitForChild("PoseController"))
+local SoundController = require(script.Parent:WaitForChild("SoundController"))
 
-local BALL_SIZE = 1.6
-local LANCE_SIZE = Vector3.new(0.7, 0.7, 4.5)
+local FIRE_TEXTURE = "rbxasset://textures/particles/fire_main.dds"
+local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
+local SPARK_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds"
+
+local WHITE = Color3.new(1, 1, 1)
+local PARKED = CFrame.new(0, -500, 0)
+local BALL_SIZE = 1.3
+local LANCE_SIZE = Vector3.new(0.81, 0.81, 4.5)
 local SHIELD_SIZE = 8
-local BURST_SIZE = 6
-local BURST_TIME = 0.25
+local SHIELD_FADE = 0.2
+-- Con 0, Roblox ignora las partes transparentes de la textura de runas.
+local RUNE_TRANSPARENCY = 0.1
+local BURST_SIZE = 5
+local BURST_TIME = 0.22
+-- El hechizo se dibuja desde la varita y en estos studs se une a su recorrido
+-- real, que sale del cuerpo.
+local MERGE_DISTANCE = 14
+local MAX_TIP_OFFSET = 8
+local GHOST_TIME = 0.45
+-- Lo que ya avanzó la animación cuando el servidor avisa de un lanzamiento.
+local REMOTE_CAST_TIME = 0.14
 
-type Ball = Part & { Trail: Trail, Sparks: ParticleEmitter, Glow: PointLight }
-
+type Shot = {
+	part: BasePart,
+	trail: Trail,
+	emitters: { ParticleEmitter },
+	light: PointLight,
+}
 type Flight = {
-	ball: Ball,
+	shot: Shot,
 	spellId: string,
 	origin: Vector3,
 	direction: Vector3,
+	tipOffset: Vector3,
 	speed: number,
-	color: Color3,
 	travelled: number,
 	maxDistance: number,
 	hitsWall: boolean,
 }
-
-type Burst = { part: Part, age: number }
-type Bubble = { part: Part, character: Model, remaining: number }
+type Burst = { part: Part, age: number, size: number }
+type Splash = { place: Attachment, emitters: { [string]: ParticleEmitter }, light: PointLight, busyUntil: number }
+type Bubble = { sphere: Part, dome: BasePart?, character: Model, remaining: number }
 type Frost = { emitter: ParticleEmitter, remaining: number }
 type Charge = { part: Part, character: Model, age: number, duration: number }
+type Ghost = { model: Model, parts: { Part }, age: number, grows: boolean }
 
 local localPlayer = Players.LocalPlayer
 local folder: Folder
+local anchor: Part -- sostiene los puntos de partículas
 local arenaParams: RaycastParams
 local flights: { [string]: Flight } = {}
 local bursts: { Burst } = {}
 local charges: { Charge } = {}
+local ghosts: { Ghost } = {}
 local bubbles: { [number]: Bubble } = {}
 local frosts: { [Model]: Frost } = {}
-local freeBalls: { [string]: { Ball } } = {}
+local splashes: { Splash } = {}
+local freeShots: { [string]: { Shot } } = {}
 local freeGlows: { Part } = {}
+local freeGhosts: { Ghost } = {}
+local freeSpheres: { Part } = {}
+local freeDomes: { BasePart } = {}
+local freeFrosts: { ParticleEmitter } = {}
 
 local EffectsController = {}
 
-local function createGlow(size: number): Part
-	local part = Instance.new("Part")
-	part.Shape = Enum.PartType.Ball
-	part.Size = Vector3.one * size
-	part.Material = Enum.Material.Neon
+local function prepare(part: BasePart)
 	part.Anchored = true
 	part.CanCollide = false
 	part.CanQuery = false
 	part.CanTouch = false
 	part.CastShadow = false
-	part.Transparency = 1
+	part.CFrame = PARKED
 	part.Parent = folder
+end
+
+local function createPart(shape: Enum.PartType, size: Vector3, material: Enum.Material): Part
+	local part = Instance.new("Part")
+	part.Shape = shape
+	part.Size = size
+	part.Material = material
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	prepare(part)
 	return part
 end
 
--- El fuego es una esfera y el hielo una lanza: se distinguen también por forma.
-local function createBall(spell: SpellConfig.Spell): Ball
-	local part = createGlow(BALL_SIZE)
-	if spell.Element == "Ice" then
-		part.Shape = Enum.PartType.Block
-		part.Size = LANCE_SIZE
+-- Copia un modelo de ReplicatedStorage.Assets, o nil si aún no está importado.
+local function cloneAsset(name: string): MeshPart?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local source = assets and assets:FindFirstChild(name)
+	if source and source:IsA("MeshPart") then
+		local copy = source:Clone()
+		prepare(copy)
+		return copy
 	end
-	local halfHeight = part.Size.Y / 2
+	return nil
+end
 
+local function createEmitter(parent: Instance, properties: { [string]: any }): ParticleEmitter
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Enabled = false
+	for name, value in properties do
+		(emitter :: any)[name] = value
+	end
+	-- La cantidad real depende de la opción de partículas del jugador.
+	emitter:SetAttribute("FullRate", emitter.Rate)
+	emitter.Parent = parent
+	return emitter
+end
+
+local function setEmitting(emitter: ParticleEmitter, active: boolean)
+	emitter.Rate = (emitter:GetAttribute("FullRate") :: number) * Options.values.Particles
+	emitter.Enabled = active
+end
+
+local function emit(emitter: ParticleEmitter, count: number)
+	emitter:Emit(math.ceil(count * Options.values.Particles))
+end
+
+local function fade(from: number, to: number): NumberSequence
+	return NumberSequence.new(from, to)
+end
+
+----------------------------------------------------------------------
+-- Proyectiles
+----------------------------------------------------------------------
+
+-- El fuego es una esfera y el hielo una lanza: se distinguen también por forma.
+local function createShot(spellId: string): Shot
+	local spell = SpellConfig[spellId]
+	local part: BasePart
+	local emitters = {}
+	if spell.Element == "Ice" then
+		part = cloneAsset("IceLance") or createPart(Enum.PartType.Block, LANCE_SIZE, Enum.Material.Neon)
+		part.Size = LANCE_SIZE
+		part.Material = Enum.Material.Neon
+		part.Color = spell.Color:Lerp(WHITE, 0.25)
+		-- Niebla fría que se queda atrás
+		table.insert(emitters, createEmitter(part, {
+			Texture = SMOKE_TEXTURE,
+			Color = ColorSequence.new(Color3.fromRGB(215, 245, 255)),
+			Transparency = fade(0.55, 1),
+			Size = NumberSequence.new(0.8, 2.2),
+			Lifetime = NumberRange.new(0.35, 0.6),
+			Speed = NumberRange.new(0, 1),
+			Rate = 30,
+			RotSpeed = NumberRange.new(-60, 60),
+			LightEmission = 0.4,
+		}))
+		table.insert(emitters, createEmitter(part, {
+			Texture = SPARK_TEXTURE,
+			Color = ColorSequence.new(spell.Color),
+			Size = fade(0.35, 0),
+			Lifetime = NumberRange.new(0.3, 0.5),
+			Speed = NumberRange.new(1, 3),
+			SpreadAngle = Vector2.new(180, 180),
+			Rate = 20,
+			LightEmission = 1,
+		}))
+	else
+		part = createPart(Enum.PartType.Ball, Vector3.one * BALL_SIZE, Enum.Material.Neon)
+		part.Color = spell.Color:Lerp(Color3.fromRGB(255, 240, 170), 0.6)
+		table.insert(emitters, createEmitter(part, {
+			Texture = FIRE_TEXTURE,
+			Color = ColorSequence.new(Color3.fromRGB(255, 190, 80), spell.Color),
+			Transparency = fade(0.1, 1),
+			Size = NumberSequence.new(2, 0.4),
+			Lifetime = NumberRange.new(0.15, 0.3),
+			Speed = NumberRange.new(0, 2),
+			SpreadAngle = Vector2.new(180, 180),
+			Rotation = NumberRange.new(0, 360),
+			Rate = 55,
+			LightEmission = 1,
+		}))
+		-- Chispas que caen
+		table.insert(emitters, createEmitter(part, {
+			Texture = SPARK_TEXTURE,
+			Color = ColorSequence.new(Color3.fromRGB(255, 220, 120), spell.Color),
+			Size = fade(0.4, 0),
+			Lifetime = NumberRange.new(0.3, 0.6),
+			Speed = NumberRange.new(2, 6),
+			SpreadAngle = Vector2.new(180, 180),
+			Acceleration = Vector3.new(0, -15, 0),
+			Rate = 25,
+			LightEmission = 1,
+		}))
+	end
+
+	local halfWidth = if spell.Element == "Ice" then 0.25 else BALL_SIZE / 2
 	local top = Instance.new("Attachment")
-	top.Position = Vector3.new(0, halfHeight, 0)
+	top.Position = Vector3.new(0, halfWidth, 0)
 	top.Parent = part
 	local bottom = Instance.new("Attachment")
-	bottom.Position = Vector3.new(0, -halfHeight, 0)
+	bottom.Position = Vector3.new(0, -halfWidth, 0)
 	bottom.Parent = part
-
 	local trail = Instance.new("Trail")
-	trail.Name = "Trail"
 	trail.Attachment0 = top
 	trail.Attachment1 = bottom
 	trail.Lifetime = 0.25
 	trail.FaceCamera = true
 	trail.LightEmission = 1
 	trail.WidthScale = NumberSequence.new(1, 0)
-	trail.Transparency = NumberSequence.new(0.2, 1)
+	trail.Transparency = fade(0.2, 1)
+	trail.Color = ColorSequence.new(spell.Color)
 	trail.Enabled = false
 	trail.Parent = part
 
-	local sparks = Instance.new("ParticleEmitter")
-	sparks.Name = "Sparks"
-	sparks.Rate = 40
-	sparks.Lifetime = NumberRange.new(0.2, 0.45)
-	sparks.Speed = NumberRange.new(1, 4)
-	sparks.SpreadAngle = Vector2.new(180, 180)
-	sparks.Size = NumberSequence.new(0.5, 0)
-	sparks.LightEmission = 1
-	sparks.Enabled = false
-	sparks.Parent = part
-
-	local glow = Instance.new("PointLight")
-	glow.Name = "Glow"
-	glow.Range = 12
-	glow.Brightness = 3
-	glow.Enabled = false
-	glow.Parent = part
-
-	return part :: any
+	local light = Instance.new("PointLight")
+	light.Range = 12
+	light.Brightness = 1.2
+	light.Color = spell.Color
+	light.Enabled = false
+	light.Parent = part
+	return { part = part, trail = trail, emitters = emitters, light = light }
 end
 
-local function setBallActive(ball: Ball, active: boolean)
-	ball.Transparency = if active then 0 else 1
-	ball.Trail.Enabled = active
-	ball.Sparks.Enabled = active
-	ball.Glow.Enabled = active
+local function setShotActive(shot: Shot, active: boolean)
+	shot.trail.Enabled = active
+	shot.light.Enabled = active and not Options.values.ReduceFlashes
+	for _, emitter in shot.emitters do
+		setEmitting(emitter, active)
+	end
+	if not active then
+		-- Transparente y no lejos: moverlo ahora arrastraría la estela.
+		shot.part.Transparency = 1
+	end
 end
+
+----------------------------------------------------------------------
+-- Estallidos
+----------------------------------------------------------------------
 
 local function takeGlow(color: Color3, size: number, position: Vector3): Part
-	local part = table.remove(freeGlows) or createGlow(size)
+	local part = table.remove(freeGlows) or createPart(Enum.PartType.Ball, Vector3.one, Enum.Material.Neon)
 	part.Color = color
 	part.Size = Vector3.one * size
 	part.Position = position
@@ -128,32 +255,195 @@ local function takeGlow(color: Color3, size: number, position: Vector3): Part
 end
 
 local function releaseGlow(part: Part)
-	part.Transparency = 1
+	part.CFrame = PARKED
 	table.insert(freeGlows, part)
 end
 
-local function burst(position: Vector3, color: Color3)
-	table.insert(bursts, { part = takeGlow(color, 1, position), age = 0 })
+local function createSplash(): Splash
+	local place = Instance.new("Attachment")
+	place.Parent = anchor
+	local light = Instance.new("PointLight")
+	light.Range = 16
+	light.Brightness = 0
+	light.Parent = place
+	return {
+		place = place,
+		light = light,
+		busyUntil = 0,
+		emitters = {
+			Sparks = createEmitter(place, {
+				Texture = SPARK_TEXTURE,
+				Size = fade(0.6, 0),
+				Lifetime = NumberRange.new(0.3, 0.7),
+				Speed = NumberRange.new(10, 22),
+				SpreadAngle = Vector2.new(180, 180),
+				Acceleration = Vector3.new(0, -35, 0),
+				Drag = 2,
+				LightEmission = 1,
+			}),
+			Flame = createEmitter(place, {
+				Texture = FIRE_TEXTURE,
+				Transparency = fade(0.1, 1),
+				Size = NumberSequence.new(2.5, 0.5),
+				Lifetime = NumberRange.new(0.25, 0.45),
+				Speed = NumberRange.new(4, 10),
+				SpreadAngle = Vector2.new(180, 180),
+				Rotation = NumberRange.new(0, 360),
+				LightEmission = 1,
+			}),
+			Mist = createEmitter(place, {
+				Texture = SMOKE_TEXTURE,
+				Transparency = fade(0.4, 1),
+				Size = NumberSequence.new(1.5, 4),
+				Lifetime = NumberRange.new(0.5, 0.9),
+				Speed = NumberRange.new(3, 7),
+				SpreadAngle = Vector2.new(180, 180),
+				Rotation = NumberRange.new(0, 360),
+				Drag = 3,
+				LightEmission = 0.3,
+			}),
+		},
+	}
 end
+
+-- Suelta partículas de una vez en un punto. `counts` dice cuántas de cada tipo.
+local function splash(position: Vector3, color: Color3, counts: { [string]: number }, brightness: number?)
+	local now = os.clock()
+	local chosen: Splash? = nil
+	for _, item in splashes do
+		if item.busyUntil <= now then
+			chosen = item
+			break
+		end
+	end
+	if not chosen then
+		chosen = createSplash()
+		table.insert(splashes, chosen :: Splash)
+	end
+	local item = chosen :: Splash
+	item.busyUntil = now + 1 -- lo que vive la partícula más larga
+	item.place.WorldPosition = position
+	item.light.Color = color
+	item.light.Brightness = if Options.values.ReduceFlashes then 0 else brightness or 2
+	for kind, count in counts do
+		item.emitters[kind].Color = ColorSequence.new(color)
+		emit(item.emitters[kind], count)
+	end
+end
+
+local function burst(position: Vector3, color: Color3, size: number?)
+	-- Con destellos reducidos quedan solo las partículas.
+	if not Options.values.ReduceFlashes then
+		table.insert(bursts, { part = takeGlow(color, 1, position), age = 0, size = size or BURST_SIZE })
+	end
+end
+
+local function showImpact(spellId: string, position: Vector3)
+	local spell = SpellConfig[spellId]
+	burst(position, spell.Color)
+	if spell.Element == "Ice" then
+		splash(position, spell.Color, { Sparks = 22, Mist = 8 })
+		SoundController.play(spellId, position, 0.8, 0.8)
+	else
+		splash(position, spell.Color, { Sparks = 16, Flame = 14 })
+		SoundController.play(spellId, position, 0.7, 0.8)
+	end
+end
+
+----------------------------------------------------------------------
+-- Silueta del destello
+----------------------------------------------------------------------
+
+local GHOST_PARTS = {
+	{ size = Vector3.new(1.2, 1.2, 1.2), offset = Vector3.new(0, 4.6, 0) },
+	{ size = Vector3.new(2, 2, 1), offset = Vector3.new(0, 3, 0) },
+	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(-1.5, 3, 0) },
+	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(1.5, 3, 0) },
+	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(-0.5, 1, 0) },
+	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(0.5, 1, 0) },
+}
+
+local function showGhost(center: Vector3, facing: Vector3, color: Color3, grows: boolean)
+	local ghost = table.remove(freeGhosts)
+	if not ghost then
+		local model = Instance.new("Model")
+		local parts = {}
+		for index, info in GHOST_PARTS do
+			local shape = if index == 1 then Enum.PartType.Ball else Enum.PartType.Block
+			local part = createPart(shape, info.size, Enum.Material.Neon)
+			part.Parent = model
+			table.insert(parts, part)
+		end
+		model.Parent = folder
+		ghost = { model = model, parts = parts, age = 0, grows = grows }
+	end
+	local item = ghost :: Ghost
+	item.age = 0
+	item.grows = grows
+	local base = CFrame.lookAlong(center - Vector3.new(0, 3, 0), facing)
+	for index, part in item.parts do
+		part.Color = color
+		part.CFrame = base * CFrame.new(GHOST_PARTS[index].offset)
+	end
+	table.insert(ghosts, item)
+end
+
+local function showBlink(casterId: number, spellId: string, from: Vector3, to: Vector3)
+	local color = SpellConfig[spellId].Color
+	local offset = (to - from) * Vector3.new(1, 0, 1)
+	local facing = if offset.Magnitude > 0.1 then offset.Unit else Vector3.zAxis
+	showGhost(from, facing, color, false)
+	showGhost(to, facing, color, true)
+	splash(from, color, { Sparks = 14, Mist = 6 })
+	splash(to, color, { Sparks = 20 })
+	SoundController.play("Blink", from)
+	task.delay(0.12, SoundController.play, "BlinkArrive", to)
+	local player = Players:GetPlayerByUserId(casterId)
+	if player and player.Character then
+		PoseController.cast(player.Character, spellId)
+	end
+end
+
+----------------------------------------------------------------------
+-- Lanzamientos
+----------------------------------------------------------------------
 
 local function getKey(casterId: number, castId: number): string
 	return `{casterId}:{castId}`
+end
+
+local function getCharacter(userId: number): Model?
+	local player = Players:GetPlayerByUserId(userId)
+	return if player then player.Character else nil
+end
+
+-- Punta de la varita, o la mano si no la lleva.
+local function getTip(character: Model): Vector3?
+	local wand = character:FindFirstChild("Wand")
+	local tip = wand and wand:FindFirstChild("Tip")
+	if tip and tip:IsA("Attachment") then
+		return tip.WorldPosition
+	end
+	local hand = character:FindFirstChild("RightHand")
+	return if hand and hand:IsA("BasePart") then hand.Position else nil
 end
 
 local function finish(key: string)
 	local flight = flights[key]
 	if flight then
 		flights[key] = nil
-		setBallActive(flight.ball, false)
-		freeBalls[flight.spellId] = freeBalls[flight.spellId] or {}
-		table.insert(freeBalls[flight.spellId], flight.ball)
+		setShotActive(flight.shot, false)
+		freeShots[flight.spellId] = freeShots[flight.spellId] or {}
+		table.insert(freeShots[flight.spellId], flight.shot)
 	end
 end
 
--- Brillo en la mano mientras dura el lanzamiento.
-function EffectsController.charge(character: Model, spell: SpellConfig.Spell)
+-- Animación y brillo en la varita mientras dura el lanzamiento propio.
+function EffectsController.charge(character: Model, spellId: string)
+	local spell = SpellConfig[spellId]
+	PoseController.cast(character, spellId)
 	table.insert(charges, {
-		part = takeGlow(spell.Color, 0.2, character:GetPivot().Position),
+		part = takeGlow(spell.Color, 0.2, getTip(character) or character:GetPivot().Position),
 		character = character,
 		age = 0,
 		duration = spell.CastTime,
@@ -171,24 +461,33 @@ function EffectsController.launch(
 	local key = getKey(casterId, castId)
 	finish(key)
 
-	local pool = freeBalls[spellId]
-	local ball = (pool and table.remove(pool)) or createBall(spell)
-	ball.Color = spell.Color
-	ball.Trail.Color = ColorSequence.new(spell.Color)
-	ball.Sparks.Color = ColorSequence.new(spell.Color)
-	ball.Glow.Color = spell.Color
-	ball.CFrame = CFrame.lookAlong(origin, direction)
-	ball.Trail:Clear()
-	setBallActive(ball, true)
+	local character = getCharacter(casterId)
+	local tip = character and getTip(character)
+	local tipOffset = if tip then tip - origin else Vector3.zero
+	if tipOffset.Magnitude > MAX_TIP_OFFSET then
+		tipOffset = Vector3.zero
+	end
+	if character and casterId ~= localPlayer.UserId then
+		PoseController.cast(character, spellId, REMOTE_CAST_TIME)
+	end
+
+	local pool = freeShots[spellId]
+	local shot = (pool and table.remove(pool)) or createShot(spellId)
+	shot.part:PivotTo(CFrame.lookAlong(origin + tipOffset, direction))
+	shot.part.Transparency = 0
+	shot.trail:Clear()
+	setShotActive(shot, true)
+	splash(origin + tipOffset, spell.Color, { Sparks = 6 }, 0)
+	SoundController.play(spellId, origin)
 
 	local wall = workspace:Raycast(origin, direction * spell.Range, arenaParams)
 	flights[key] = {
-		ball = ball,
+		shot = shot,
 		spellId = spellId,
 		origin = origin,
 		direction = direction,
+		tipOffset = tipOffset,
 		speed = spell.Speed,
-		color = spell.Color,
 		travelled = 0,
 		maxDistance = if wall then wall.Distance else spell.Range,
 		hitsWall = wall ~= nil,
@@ -199,28 +498,60 @@ function EffectsController.cancel(casterId: number, castId: number)
 	finish(getKey(casterId, castId))
 end
 
--- Burbuja del escudo arcano. Sigue al personaje hasta que termina.
-function EffectsController.shield(casterId: number, character: Model, spell: SpellConfig.Spell)
+----------------------------------------------------------------------
+-- Escudo arcano
+----------------------------------------------------------------------
+
+local function createDome(): BasePart?
+	return table.remove(freeDomes) or cloneAsset("ArcaneShield")
+end
+
+-- Burbuja completa, porque protege por todos lados, con las runas al frente.
+function EffectsController.shield(casterId: number, character: Model, spellId: string)
 	EffectsController.cancelShield(casterId)
-	local part = takeGlow(spell.Color, SHIELD_SIZE, character:GetPivot().Position)
-	part.Material = Enum.Material.ForceField
-	part.Transparency = 0
-	bubbles[casterId] = { part = part, character = character, remaining = spell.Duration or 0 }
+	local spell = SpellConfig[spellId]
+	local sphere = table.remove(freeSpheres)
+		or createPart(Enum.PartType.Ball, Vector3.one * SHIELD_SIZE, Enum.Material.ForceField)
+	sphere.Color = spell.Color
+	sphere.Transparency = 0
+	bubbles[casterId] = {
+		sphere = sphere,
+		dome = createDome(),
+		character = character,
+		remaining = spell.Duration or 0,
+	}
+	PoseController.cast(character, spellId)
+	SoundController.play(spellId, character:GetPivot().Position)
 end
 
 function EffectsController.cancelShield(casterId: number)
 	local bubble = bubbles[casterId]
 	if bubble then
 		bubbles[casterId] = nil
-		bubble.part.Material = Enum.Material.Neon
-		releaseGlow(bubble.part)
+		bubble.sphere.CFrame = PARKED
+		table.insert(freeSpheres, bubble.sphere)
+		if bubble.dome then
+			bubble.dome.CFrame = PARKED
+			table.insert(freeDomes, bubble.dome)
+		end
 	end
 end
 
-local function getCharacter(userId: number): Model?
-	local player = Players:GetPlayerByUserId(userId)
-	return if player then player.Character else nil
+-- El escudo anuló un hechizo: se quiebra.
+local function breakShield(casterId: number, position: Vector3)
+	local color = SpellConfig.ArcaneShield.Color
+	local bubble = bubbles[casterId]
+	local center = if bubble then SpellMath.getHitboxCenter(bubble.character) else nil
+	EffectsController.cancelShield(casterId)
+	burst(center or position, color, SHIELD_SIZE * 1.3)
+	splash(position, color, { Sparks = 30 })
+	splash(center or position, color, { Sparks = 20 })
+	SoundController.play("ArcaneShield", position, 1.35)
 end
+
+----------------------------------------------------------------------
+-- Impactos
+----------------------------------------------------------------------
 
 -- Copos sobre un personaje ralentizado. Si ya los tiene, se renuevan.
 local function showFrost(character: Model, duration: number)
@@ -233,28 +564,32 @@ local function showFrost(character: Model, duration: number)
 	if not root then
 		return
 	end
-	local emitter = Instance.new("ParticleEmitter")
-	emitter.Name = "Frost"
-	emitter.Color = ColorSequence.new(SpellConfig.IceLance.Color)
-	emitter.Rate = 30
-	emitter.Lifetime = NumberRange.new(0.4, 0.8)
-	emitter.Speed = NumberRange.new(1, 3)
-	emitter.SpreadAngle = Vector2.new(180, 180)
-	emitter.Size = NumberSequence.new(0.6, 0)
+	local emitter = table.remove(freeFrosts)
+		or createEmitter(anchor, {
+			Name = "Frost",
+			Texture = SPARK_TEXTURE,
+			Color = ColorSequence.new(SpellConfig.IceLance.Color),
+			Rate = 30,
+			Lifetime = NumberRange.new(0.4, 0.8),
+			Speed = NumberRange.new(1, 3),
+			SpreadAngle = Vector2.new(180, 180),
+			Size = fade(0.6, 0),
+			LightEmission = 0.6,
+		})
 	emitter.Parent = root
+	setEmitting(emitter, true)
 	frosts[character] = { emitter = emitter, remaining = duration }
 end
 
 local function onImpact(data: any)
 	local key = getKey(data.casterId, data.castId)
 	local flight = flights[key]
-	-- Si ya no vuela, chocó antes en esta pantalla y el estallido ya se vio.
 	local spell = SpellConfig[data.spellId]
+	-- Si ya no vuela, chocó antes en esta pantalla y el estallido ya se vio.
 	if data.blocked then
-		EffectsController.cancelShield(data.victimId)
-		burst(data.position, SpellConfig.ArcaneShield.Color)
+		breakShield(data.victimId, data.position)
 	elseif flight or data.victimId then
-		burst(data.position, spell.Color)
+		showImpact(data.spellId, data.position)
 	end
 	finish(key)
 
@@ -265,16 +600,22 @@ local function onImpact(data: any)
 	end
 end
 
+----------------------------------------------------------------------
+-- Cada cuadro
+----------------------------------------------------------------------
+
 local function updateFlights(dt: number)
 	for key, flight in flights do
 		flight.travelled += flight.speed * dt
 		if flight.travelled >= flight.maxDistance then
 			if flight.hitsWall then
-				burst(flight.origin + flight.direction * flight.maxDistance, flight.color)
+				showImpact(flight.spellId, flight.origin + flight.direction * flight.maxDistance)
 			end
 			finish(key)
 		else
-			flight.ball.Position = flight.origin + flight.direction * flight.travelled
+			local merge = math.max(0, 1 - flight.travelled / math.min(MERGE_DISTANCE, flight.maxDistance))
+			local position = flight.origin + flight.direction * flight.travelled + flight.tipOffset * merge
+			flight.shot.part:PivotTo(CFrame.lookAlong(position, flight.direction))
 		end
 	end
 end
@@ -288,8 +629,13 @@ local function updateBursts(dt: number)
 			releaseGlow(item.part)
 			table.remove(bursts, index)
 		else
-			item.part.Size = Vector3.one * (1 + (BURST_SIZE - 1) * progress)
-			item.part.Transparency = 0.2 + 0.8 * progress
+			item.part.Size = Vector3.one * (1 + (item.size - 1) * math.sqrt(progress))
+			item.part.Transparency = 0.35 + 0.65 * progress
+		end
+	end
+	for _, item in splashes do
+		if item.light.Brightness > 0 then
+			item.light.Brightness = math.max(0, item.light.Brightness - 8 * dt)
 		end
 	end
 end
@@ -298,13 +644,34 @@ local function updateCharges(dt: number)
 	for index = #charges, 1, -1 do
 		local item = charges[index]
 		item.age += dt
-		local hand = item.character:FindFirstChild("RightHand") or item.character:FindFirstChild("Right Arm")
-		if item.age >= item.duration or not hand then
+		local tip = getTip(item.character)
+		if item.age >= item.duration or not tip then
 			releaseGlow(item.part)
 			table.remove(charges, index)
 		else
-			item.part.Position = (hand :: BasePart).Position
-			item.part.Size = Vector3.one * (0.2 + item.age / item.duration)
+			item.part.Position = tip
+			item.part.Size = Vector3.one * (0.2 + 0.8 * item.age / item.duration)
+		end
+	end
+end
+
+local function updateGhosts(dt: number)
+	for index = #ghosts, 1, -1 do
+		local item = ghosts[index]
+		item.age += dt
+		local progress = item.age / GHOST_TIME
+		if progress >= 1 then
+			for _, part in item.parts do
+				part.CFrame = PARKED
+			end
+			table.insert(freeGhosts, item)
+			table.remove(ghosts, index)
+		else
+			-- La de llegada se borra antes, para no tapar al personaje.
+			local shown = if item.grows then progress * 2 else progress
+			for _, part in item.parts do
+				part.Transparency = math.min(1, 0.25 + 0.75 * shown)
+			end
 		end
 	end
 end
@@ -316,7 +683,14 @@ local function updateBubbles(dt: number)
 		if bubble.remaining <= 0 or not center or not bubble.character:IsDescendantOf(workspace) then
 			EffectsController.cancelShield(casterId)
 		else
-			bubble.part.Position = center
+			local rotation = bubble.character:GetPivot().Rotation
+			bubble.sphere.Position = center
+			bubble.sphere.Transparency = 1 - math.min(1, bubble.remaining / SHIELD_FADE)
+			if bubble.dome then
+				-- El pivote de la media esfera está en el centro del jugador.
+				bubble.dome:PivotTo(rotation + center)
+				bubble.dome.Transparency = math.max(RUNE_TRANSPARENCY, 1 - bubble.remaining / SHIELD_FADE)
+			end
 		end
 	end
 end
@@ -326,7 +700,13 @@ local function updateFrosts(dt: number)
 		frost.remaining -= dt
 		if frost.remaining <= 0 or not character:IsDescendantOf(workspace) then
 			frosts[character] = nil
-			frost.emitter:Destroy()
+			-- Si el personaje se destruyó, sus copos se fueron con él.
+			if pcall(function()
+				frost.emitter.Parent = anchor
+			end) then
+				setEmitting(frost.emitter, false)
+				table.insert(freeFrosts, frost.emitter)
+			end
 		end
 	end
 end
@@ -336,6 +716,9 @@ function EffectsController.start()
 	folder = Instance.new("Folder")
 	folder.Name = "Effects"
 	folder.Parent = workspace
+	anchor = createPart(Enum.PartType.Block, Vector3.one, Enum.Material.SmoothPlastic)
+	anchor.Name = "Anchor"
+	anchor.Transparency = 1
 
 	ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SpellEffect").OnClientEvent:Connect(
 		function(kind: string, data: any)
@@ -347,12 +730,10 @@ function EffectsController.start()
 			elseif kind == "Shield" then
 				local character = getCharacter(data.casterId)
 				if character and data.casterId ~= localPlayer.UserId then
-					EffectsController.shield(data.casterId, character, SpellConfig[data.spellId])
+					EffectsController.shield(data.casterId, character, data.spellId)
 				end
 			elseif kind == "Blink" then
-				local color = SpellConfig[data.spellId].Color
-				burst(data.from, color)
-				burst(data.to, color)
+				showBlink(data.casterId, data.spellId, data.from, data.to)
 			elseif kind == "Impact" then
 				onImpact(data)
 			end
@@ -363,6 +744,7 @@ function EffectsController.start()
 		updateFlights(dt)
 		updateBursts(dt)
 		updateCharges(dt)
+		updateGhosts(dt)
 		updateBubbles(dt)
 		updateFrosts(dt)
 	end)

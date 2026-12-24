@@ -1,4 +1,4 @@
--- Prepara el lugar de Studio para la etapa 3: remotos, controles, interfaz,
+-- Prepara el lugar de Studio desde la etapa 3: remotos, controles, interfaz,
 -- arena y lobby de bloques grises. Se ejecuta en modo edición, desde la barra de
 -- comandos. Se puede repetir: reemplaza solo lo que él mismo crea.
 
@@ -55,12 +55,18 @@ createSpellAction("Defense", "KeyboardBinding", Enum.KeyCode.E, Enum.KeyCode.But
 createSpellAction("Mobility", "KeyboardBinding", Enum.KeyCode.F, Enum.KeyCode.ButtonR1)
 local look = create("InputAction", { Name = "Look", Type = Enum.InputActionType.Direction2D, Parent = context })
 create("InputBinding", { Name = "GamepadBinding", KeyCode = Enum.KeyCode.Thumbstick2, Parent = look })
+-- Aparte, porque el de combate se apaga con un panel abierto.
+local menuContext = create("InputContext", { Name = "MenuContext", Priority = 2100, Parent = inputs })
+local toggle = create("InputAction", { Name = "ToggleOptions", Type = Enum.InputActionType.Bool, Parent = menuContext })
+create("InputBinding", { Name = "KeyboardBinding", KeyCode = Enum.KeyCode.O, Parent = toggle })
+create("InputBinding", { Name = "GamepadBinding", KeyCode = Enum.KeyCode.DPadUp, Parent = toggle })
 
 -- Interfaz: en cada una va el script del mismo nombre, que dibuja el resto.
 for name, insets in {
 	CombatHUD = Enum.ScreenInsets.None,
 	RoundHUD = Enum.ScreenInsets.DeviceSafeInsets,
 	LobbyUI = Enum.ScreenInsets.DeviceSafeInsets,
+	OptionsUI = Enum.ScreenInsets.DeviceSafeInsets,
 } do
 	if not StarterGui:FindFirstChild(name) then
 		create("ScreenGui", { Name = name, ResetOnSpawn = false, ScreenInsets = insets, Parent = StarterGui })
@@ -294,4 +300,4 @@ for _, x in { -14, 0, 14 } do
 end
 lobby.Parent = workspace
 
-print("Mixmancers: lugar preparado para la etapa 3")
+print("Mixmancers: lugar preparado; faltan setup_models y setup_art")
