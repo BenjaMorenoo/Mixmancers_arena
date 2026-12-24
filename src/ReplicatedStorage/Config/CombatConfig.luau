@@ -9,17 +9,23 @@ return {
 	RespawnTime = 3,
 	SpawnProtection = 2,
 
+	-- Daño mínimo a la víctima, en esa misma vida, para contar una asistencia.
+	AssistDamage = 30,
+	-- Una caída cuenta para el último rival que hizo daño en este tiempo.
+	FallCreditTime = 5,
+
 	-- Igual para todos, sin importar el avatar.
 	HitboxSize = Vector3.new(4, 6, 4),
 	-- Altura desde los pies de donde sale el hechizo.
 	CastHeight = 4,
 
-	-- Hechizo de cada acción, en el orden en que se muestran.
+	-- Hechizo inicial de cada acción, en el orden en que se muestran. Cada una
+	-- acepta solo hechizos de su categoría.
 	Loadout = {
-		{ Action = "PrimaryAttack", SpellId = "Fireball" },
-		{ Action = "SecondaryAttack", SpellId = "IceLance" },
-		{ Action = "Defense", SpellId = "ArcaneShield" },
-		{ Action = "Mobility", SpellId = "Blink" },
+		{ Action = "PrimaryAttack", DisplayName = "Ataque principal", Category = "Attack", SpellId = "Fireball" },
+		{ Action = "SecondaryAttack", DisplayName = "Ataque secundario", Category = "Attack", SpellId = "IceLance" },
+		{ Action = "Defense", DisplayName = "Defensa", Category = "Defense", SpellId = "ArcaneShield" },
+		{ Action = "Mobility", DisplayName = "Movilidad", Category = "Mobility", SpellId = "Blink" },
 	},
 
 	-- Solicitudes de hechizo que el servidor atiende por jugador.

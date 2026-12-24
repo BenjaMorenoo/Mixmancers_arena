@@ -258,7 +258,8 @@ local function onImpact(data: any)
 	end
 	finish(key)
 
-	local victim = if data.damage > 0 and spell.Slow then getCharacter(data.victimId) else nil
+	-- Un muñeco recibe daño, pero no tiene victimId.
+	local victim = if data.victimId and data.damage > 0 and spell.Slow then getCharacter(data.victimId) else nil
 	if victim then
 		showFrost(victim, spell.Slow.Duration)
 	end

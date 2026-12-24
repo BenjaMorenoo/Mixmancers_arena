@@ -1,28 +1,48 @@
 --!strict
--- Etapa 1: apariciones y reapariciones. El lobby, el tiempo y los resultados
--- llegan en la etapa 3.
+-- Ciclo de la partida: lobby, cuenta regresiva, ronda y resultados. También
+-- hace aparecer a los jugadores donde corresponde a cada fase.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CombatConfig = require(ReplicatedStorage.Config.CombatConfig)
+local RoundConfig = require(ReplicatedStorage.Config.RoundConfig)
+local RoundRules = require(ReplicatedStorage.Shared.RoundRules)
 local HealthService = require(script.Parent.HealthService)
+local LoadoutService = require(script.Parent.LoadoutService)
+local ScoreService = require(script.Parent.ScoreService)
 
 -- Evita que dos jugadores aparezcan a la vez en el mismo punto.
 local SPAWN_RESERVE_TIME = 3
+local TICK = 0.1
+
+type Session = {
+	loadedZone: RoundRules.Zone?, -- dónde está su personaje, o nil si no tiene
+	mustReload: boolean,
+}
 
 Players.CharacterAutoLoads = false
 
-local spawnFolder = workspace:WaitForChild("Arena"):WaitForChild("Spawns")
+local roundState = ReplicatedStorage:WaitForChild("RoundState")
+local roundEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("RoundEvent")
+local spawnFolders = {
+	Lobby = workspace:WaitForChild("Lobby"):WaitForChild("Spawns"),
+	Arena = workspace:WaitForChild("Arena"):WaitForChild("Spawns"),
+}
+
+-- Solo jugadores que ya terminaron de cargar.
+local sessions: { [Player]: Session } = {}
+local currentZone: RoundRules.Zone = "Lobby"
 local reservedUntil: { [Instance]: number } = {}
 local random = Random.new()
 
 -- El punto cuyo rival más cercano está más lejos.
-local function chooseSpawn(player: Player): SpawnLocation
+local function chooseSpawn(player: Player, zone: RoundRules.Zone): SpawnLocation
 	local now = os.clock()
 	local threats: { Vector3 } = {}
-	for _, rival in Players:GetPlayers() do
-		local character = if rival ~= player then HealthService.getLivingCharacter(rival) else nil
+	for rival, session in sessions do
+		local isThere = rival ~= player and session.loadedZone == zone
+		local character = if isThere then HealthService.getLivingCharacter(rival) else nil
 		if character then
 			table.insert(threats, character:GetPivot().Position)
 		end
@@ -33,7 +53,7 @@ local function chooseSpawn(player: Player): SpawnLocation
 		end
 	end
 
-	local spawns = spawnFolder:GetChildren()
+	local spawns = spawnFolders[zone]:GetChildren()
 	random:Shuffle(spawns) -- desempata al azar
 	local best, bestDistance = spawns[1], -1
 	for _, spawnPoint in spawns do
@@ -50,39 +70,173 @@ local function chooseSpawn(player: Player): SpawnLocation
 	return best :: SpawnLocation
 end
 
-local function isAlive(character: Model, humanoid: Humanoid): boolean
-	return humanoid.Health > 0
-		and character:IsDescendantOf(workspace)
-		and character:FindFirstChild("HumanoidRootPart") ~= nil
+-- Espera a que el personaje muera o haya que moverlo a otra zona.
+local function watchCharacter(player: Player, session: Session, character: Model, humanoid: Humanoid)
+	while player.Parent and not session.mustReload do
+		-- Se consulta en vez de usar Died: caer al vacío puede borrar el
+		-- personaje sin disparar ese evento.
+		local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root or not character:IsDescendantOf(workspace) or root.Position.Y < RoundConfig.VoidHeight then
+			HealthService.eliminate(player, true)
+			return
+		elseif humanoid.Health <= 0 then
+			HealthService.eliminate(player, false)
+			return
+		end
+		task.wait(TICK)
+	end
 end
 
 local function runPlayer(player: Player)
 	while player.Parent and player.Presence ~= Enum.PlayerPresence.Connected do
 		player:GetPropertyChangedSignal("Presence"):Wait()
 	end
+	if not player.Parent then
+		return
+	end
+	local session: Session = { mustReload = false }
+	sessions[player] = session
 
 	while player.Parent do
-		player.RespawnLocation = chooseSpawn(player)
+		-- Quien llega a mitad de la ronda entra directo a la arena.
+		local zone = currentZone
+		session.mustReload = false
+		session.loadedZone = nil
+		player:SetAttribute("Zone", zone)
+		player.RespawnLocation = chooseSpawn(player, zone)
 		local ok, err = pcall(function()
 			player:LoadCharacterAsync()
 		end)
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		if ok and character and humanoid then
-			HealthService.register(player, character, humanoid)
-			-- Se consulta en vez de usar Died: caer al vacío puede borrar el
-			-- personaje sin disparar ese evento.
-			while player.Parent and isAlive(character, humanoid) do
-				task.wait(0.1)
-			end
+			HealthService.register(player, character, humanoid, zone == "Arena")
+			session.loadedZone = zone
+			watchCharacter(player, session, character, humanoid)
 		elseif player.Parent then
 			warn(`No se pudo crear el personaje de {player.Name}: {err}`)
 		end
-		task.wait(CombatConfig.RespawnTime)
+
+		local respawnAt = os.clock() + CombatConfig.RespawnTime
+		while player.Parent and not session.mustReload and os.clock() < respawnAt do
+			task.wait(TICK)
+		end
 	end
 end
 
+local function countPlayers(): number
+	local count = 0
+	for _ in sessions do
+		count += 1
+	end
+	return count
+end
+
+local function moveEveryone(zone: RoundRules.Zone)
+	currentZone = zone
+	for _, session in sessions do
+		session.mustReload = true
+	end
+end
+
+local function waitForCharacters()
+	local deadline = os.clock() + RoundConfig.LoadTimeout
+	while os.clock() < deadline do
+		local areReady = true
+		for _, session in sessions do
+			if session.mustReload or session.loadedZone ~= currentZone then
+				areReady = false
+			end
+		end
+		if areReady then
+			return
+		end
+		task.wait(TICK)
+	end
+end
+
+-- Sin duración, la fase queda abierta y no muestra tiempo.
+local function setPhase(phase: RoundRules.Phase, duration: number?)
+	roundState:SetAttribute("EndsAt", if duration then workspace:GetServerTimeNow() + duration else 0)
+	roundState:SetAttribute("Phase", phase)
+end
+
+local function runLobby()
+	setPhase("Lobby")
+	local startsAt: number? = nil
+	while not startsAt or os.clock() < startsAt do
+		if countPlayers() < RoundConfig.MinPlayers then
+			if startsAt then
+				startsAt = nil
+				setPhase("Lobby")
+			end
+		elseif not startsAt then
+			startsAt = os.clock() + RoundConfig.LobbyTime
+			setPhase("Lobby", RoundConfig.LobbyTime)
+		end
+		task.wait(TICK)
+	end
+end
+
+local function runCountdown()
+	ScoreService.reset()
+	setPhase("Countdown")
+	moveEveryone("Arena")
+	waitForCharacters()
+	setPhase("Countdown", RoundConfig.CountdownTime)
+	task.wait(RoundConfig.CountdownTime)
+end
+
+-- Termina por tiempo, por puntaje (ver onEliminated) o si queda un solo jugador.
+local function runRound()
+	setPhase("Round", RoundConfig.RoundTime)
+	local endsAt = os.clock() + RoundConfig.RoundTime
+	while RoundRules.getPhase() == "Round" and os.clock() < endsAt and countPlayers() >= RoundConfig.MinPlayers do
+		task.wait(TICK)
+	end
+end
+
+local function runResults()
+	setPhase("Results", RoundConfig.ResultsTime)
+	local standings = ScoreService.getStandings()
+	ScoreService.awardWins(standings)
+	roundEvent:FireAllClients("Results", standings)
+	task.wait(RoundConfig.ResultsTime)
+end
+
+HealthService.onEliminated(function(elimination)
+	if RoundRules.getPhase() ~= "Round" then
+		return
+	end
+	local isDecided = ScoreService.record(elimination)
+	roundEvent:FireAllClients("Elimination", {
+		victimId = elimination.victim.UserId,
+		victimName = elimination.victim.DisplayName,
+		killerId = if elimination.killer then elimination.killer.UserId else nil,
+		killerName = if elimination.killer then elimination.killer.DisplayName else nil,
+		spellId = elimination.spellId,
+		fell = elimination.fell,
+	})
+	if isDecided then
+		-- De inmediato, para que nadie más sume.
+		setPhase("Results", RoundConfig.ResultsTime)
+	end
+end)
+
+LoadoutService.start()
+
+Players.PlayerRemoving:Connect(function(player)
+	sessions[player] = nil
+end)
 Players.PlayerAdded:Connect(runPlayer)
 for _, player in Players:GetPlayers() do
 	task.spawn(runPlayer, player)
+end
+
+while true do
+	runLobby()
+	runCountdown()
+	runRound()
+	runResults()
+	moveEveryone("Lobby")
 end

@@ -9,7 +9,8 @@ local UserInputService = game:GetService("UserInputService")
 
 local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CombatConfig"))
 local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig"))
-local SpellMath = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SpellMath"))
+local RoundRules = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RoundRules"))
+local SpellMath = require(ReplicatedStorage.Shared:WaitForChild("SpellMath"))
 local ComboEffects = require(script.Parent:WaitForChild("ComboEffects"))
 
 local config = CombatConfig.Camera
@@ -74,7 +75,8 @@ local function applyAimAssist(dt: number, position: Vector3)
 	local bestAngle = math.rad(CombatConfig.AimAssist.MaxAngle)
 	local bestOffset: Vector3? = nil
 	for _, player in Players:GetPlayers() do
-		local character = if player ~= localPlayer then player.Character else nil
+		local isRival = player ~= localPlayer and RoundRules.canFight(player)
+		local character = if isRival then player.Character else nil
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local center = character and SpellMath.getHitboxCenter(character)
 		if center and humanoid and humanoid.Health > 0 then
@@ -104,7 +106,9 @@ local function update(dt: number, lookAction: InputAction)
 	local character = localPlayer.Character
 	local feet = character and SpellMath.getFeet(character)
 
-	local wantsLock = UserInputService.PreferredInput ~= Enum.PreferredInput.Touch and not GuiService.MenuIsOpen
+	-- El selector de hechizos apaga los controles de combate y pide el cursor.
+	local isFree = GuiService.MenuIsOpen or not (lookAction.Parent :: InputContext).Enabled
+	local wantsLock = UserInputService.PreferredInput ~= Enum.PreferredInput.Touch and not isFree
 	UserInputService.MouseBehavior = if wantsLock then Enum.MouseBehavior.LockCenter else Enum.MouseBehavior.Default
 	UserInputService.MouseIconEnabled = not wantsLock
 

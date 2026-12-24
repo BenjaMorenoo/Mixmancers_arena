@@ -5,6 +5,8 @@
 export type Spell = {
 	DisplayName: string,
 	ShortName: string, -- para los botones
+	Description: string,
+	Category: "Attack" | "Defense" | "Mobility", -- acciones que lo aceptan
 	Kind: "Projectile" | "Shield" | "Blink",
 	Element: string?, -- rastro que deja; ver ComboConfig
 	Damage: number,
@@ -21,6 +23,8 @@ local SpellConfig: { [string]: Spell } = {
 	Fireball = {
 		DisplayName = "Bola de fuego",
 		ShortName = "Fuego",
+		Description = "20 de daño. Deja brasas.",
+		Category = "Attack",
 		Kind = "Projectile",
 		Element = "Fire",
 		Damage = 20,
@@ -33,6 +37,8 @@ local SpellConfig: { [string]: Spell } = {
 	IceLance = {
 		DisplayName = "Lanza de hielo",
 		ShortName = "Hielo",
+		Description = "10 de daño. Ralentiza y deja escarcha.",
+		Category = "Attack",
 		Kind = "Projectile",
 		Element = "Ice",
 		Damage = 10,
@@ -47,6 +53,8 @@ local SpellConfig: { [string]: Spell } = {
 	ArcaneShield = {
 		DisplayName = "Escudo arcano",
 		ShortName = "Escudo",
+		Description = "Anula el próximo hechizo durante 1 s.",
+		Category = "Defense",
 		Kind = "Shield",
 		Damage = 0,
 		Cooldown = 8,
@@ -59,6 +67,8 @@ local SpellConfig: { [string]: Spell } = {
 	Blink = {
 		DisplayName = "Destello",
 		ShortName = "Destello",
+		Description = "Te teletransporta 20 studs.",
+		Category = "Mobility",
 		Kind = "Blink",
 		Damage = 0,
 		Cooldown = 6,

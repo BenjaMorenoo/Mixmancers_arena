@@ -1,5 +1,5 @@
 --!strict
--- Mira, vida y los cuatro hechizos con su recarga.
+-- Mira, dirección del daño recibido, vida y los cuatro hechizos con su recarga.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,12 +8,15 @@ local UserInputService = game:GetService("UserInputService")
 
 local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CombatConfig"))
 local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig"))
+local Loadout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Loadout"))
+local RoundRules = require(ReplicatedStorage.Shared:WaitForChild("RoundRules"))
 
 local localPlayer = Players.LocalPlayer
 local gui = script.Parent
 local InputController = require(localPlayer:WaitForChild("PlayerScripts"):WaitForChild("InputController"))
 
 local HIT_FLASH_TIME = 0.15
+local DAMAGE_MARK_TIME = 1.2
 local HIT_COLOR = Color3.fromRGB(255, 70, 60)
 local DARK = Color3.fromRGB(25, 22, 35)
 
@@ -51,6 +54,58 @@ local crosshair = create("Frame", {
 round(crosshair, UDim.new(1, 0))
 create("UIStroke", { Color = Color3.new(0, 0, 0), Transparency = 0.4, Thickness = 1.5, Parent = crosshair })
 
+-- Una marca por rival, sobre un círculo alrededor de la mira. Se gira el marco
+-- entero para llevarla hacia donde está quien hizo el daño.
+type DamageMark = { frame: Frame, bar: Frame, source: Vector3, age: number }
+
+local damageMarks: { [number]: DamageMark } = {}
+
+local function showDamageFrom(attackerId: number, source: Vector3)
+	local mark = damageMarks[attackerId]
+	if not mark then
+		local frame = create("Frame", {
+			Name = "DamageMark",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(190, 190),
+			BackgroundTransparency = 1,
+			Parent = gui,
+		})
+		local bar = create("Frame", {
+			Name = "Bar",
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.fromScale(0.5, 0),
+			Size = UDim2.fromOffset(64, 9),
+			BackgroundColor3 = HIT_COLOR,
+			BorderSizePixel = 0,
+			Parent = frame,
+		})
+		round(bar, UDim.new(1, 0))
+		mark = { frame = frame, bar = bar, source = source, age = 0 }
+		damageMarks[attackerId] = mark
+	end
+	mark.source = source
+	mark.age = 0
+end
+
+local function updateDamageMarks(dt: number)
+	local cameraCFrame = workspace.CurrentCamera.CFrame
+	-- Desde el personaje: la cámara está detrás y confundiría a un rival cercano.
+	local character = localPlayer.Character
+	local position = if character then character:GetPivot().Position else cameraCFrame.Position
+	for attackerId, mark in damageMarks do
+		mark.age += dt
+		if mark.age >= DAMAGE_MARK_TIME then
+			mark.frame:Destroy()
+			damageMarks[attackerId] = nil
+		else
+			local offset = cameraCFrame:VectorToObjectSpace(mark.source - position)
+			mark.frame.Rotation = math.deg(math.atan2(offset.X, -offset.Z))
+			mark.bar.BackgroundTransparency = 0.1 + 0.9 * (mark.age / DAMAGE_MARK_TIME) ^ 2
+		end
+	end
+end
+
 -- Vida
 local healthBar = create("Frame", {
 	Name = "Health",
@@ -81,15 +136,13 @@ local healthText = create("TextLabel", {
 })
 
 -- Hechizos. En celular son botones; en PC y control solo informan.
-type Slot = { action: string, spellId: string, button: TextButton, cover: Frame, key: TextLabel, label: TextLabel }
+type Slot = { action: string, button: TextButton, cover: Frame, key: TextLabel, label: TextLabel }
 
 local slots: { Slot } = {}
 for _, entry in CombatConfig.Loadout do
-	local spell = SpellConfig[entry.SpellId]
 	local button = create("TextButton", {
 		Name = entry.Action,
 		AnchorPoint = Vector2.new(1, 1),
-		BackgroundColor3 = spell.Color,
 		AutoButtonColor = false,
 		ClipsDescendants = true,
 		Text = "",
@@ -115,12 +168,10 @@ for _, entry in CombatConfig.Loadout do
 	key.Name = "Key"
 	local label = create("TextLabel", text)
 	label.Name = "Label"
-	label.Text = spell.ShortName
 	round(button, UDim.new(0, 12))
 	round(cover, UDim.new(0, 12))
 	table.insert(slots, {
 		action = entry.Action,
-		spellId = entry.SpellId,
 		button = button,
 		cover = cover,
 		key = key,
@@ -215,15 +266,24 @@ end
 local lastHit = -math.huge
 ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SpellEffect").OnClientEvent:Connect(
 	function(kind: string, data: any)
-		if kind == "Impact" and data.casterId == localPlayer.UserId and data.damage > 0 then
+		if kind ~= "Impact" or data.damage <= 0 then
+			return
+		end
+		if data.casterId == localPlayer.UserId then
 			lastHit = os.clock()
+		elseif data.victimId == localPlayer.UserId then
+			local attacker = Players:GetPlayerByUserId(data.casterId)
+			local character = attacker and attacker.Character
+			showDamageFrom(data.casterId, if character then character:GetPivot().Position else data.position)
 		end
 	end
 )
 
 local diedAt: number? = nil
 
-RunService.RenderStepped:Connect(function()
+RunService.RenderStepped:Connect(function(dt)
+	updateDamageMarks(dt)
+
 	local character = localPlayer.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local health = if humanoid then humanoid.Health else 0
@@ -238,7 +298,9 @@ RunService.RenderStepped:Connect(function()
 	else
 		diedAt = nil
 	end
-	deathText.Visible = diedAt ~= nil
+	-- El selector y el podio ocupan la pantalla; en celular los botones los tapan.
+	safeGui.Enabled = context.Enabled and RoundRules.getPhase() ~= "Results"
+	deathText.Visible = diedAt ~= nil and RoundRules.getPhase() == "Round"
 	crosshair.Visible = diedAt == nil
 
 	local isHit = os.clock() - lastHit < HIT_FLASH_TIME
@@ -246,8 +308,10 @@ RunService.RenderStepped:Connect(function()
 	crosshair.Size = if isHit then UDim2.fromOffset(12, 12) else UDim2.fromOffset(6, 6)
 
 	for _, slot in slots do
-		local spell = SpellConfig[slot.spellId]
-		local cooldown = InputController.getCooldown(slot.spellId)
+		local spellId = Loadout.get(localPlayer, slot.action)
+		local spell = SpellConfig[spellId]
+		local cooldown = InputController.getCooldown(spellId)
+		slot.button.BackgroundColor3 = spell.Color
 		slot.cover.Size = UDim2.fromScale(1, cooldown / spell.Cooldown)
 		slot.label.Text = if cooldown > 0 then string.format("%.1f", cooldown) else spell.ShortName
 	end

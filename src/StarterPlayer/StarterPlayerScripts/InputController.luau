@@ -7,7 +7,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CombatConfig"))
 local SpellConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("SpellConfig"))
-local SpellMath = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SpellMath"))
+local Loadout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Loadout"))
+local RoundRules = require(ReplicatedStorage.Shared:WaitForChild("RoundRules"))
+local SpellMath = require(ReplicatedStorage.Shared:WaitForChild("SpellMath"))
 local EffectsController = require(script.Parent:WaitForChild("EffectsController"))
 
 -- Un punto muy cercano haría girar el tiro si el servidor ve al personaje unos
@@ -88,6 +90,9 @@ local function cast(spellId: string)
 	if not character or GuiService.MenuIsOpen or now < (readyAt[spellId] or 0) then
 		return
 	end
+	if not RoundRules.canCast(localPlayer) then
+		return
+	end
 	readyAt[spellId] = now + spell.Cooldown
 
 	if spell.Kind == "Shield" then
@@ -130,9 +135,14 @@ function InputController.start()
 	local context = ReplicatedStorage:WaitForChild("Inputs"):WaitForChild("CombatContext")
 	for _, slot in CombatConfig.Loadout do
 		context:WaitForChild(slot.Action).Pressed:Connect(function()
-			cast(slot.SpellId)
+			cast(Loadout.get(localPlayer, slot.Action))
 		end)
 	end
+
+	-- El servidor hace lo mismo: cada fase empieza sin recargas pendientes.
+	RoundRules.onPhaseChanged(function()
+		table.clear(readyAt)
+	end)
 
 	spellEffect.OnClientEvent:Connect(function(kind: string, data: any)
 		if kind == "Rejected" then

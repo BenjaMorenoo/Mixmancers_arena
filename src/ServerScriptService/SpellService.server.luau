@@ -9,9 +9,12 @@ local RunService = game:GetService("RunService")
 
 local CombatConfig = require(ReplicatedStorage.Config.CombatConfig)
 local SpellConfig = require(ReplicatedStorage.Config.SpellConfig)
+local Loadout = require(ReplicatedStorage.Shared.Loadout)
+local RoundRules = require(ReplicatedStorage.Shared.RoundRules)
 local SpellMath = require(ReplicatedStorage.Shared.SpellMath)
 local BlinkService = require(script.Parent.BlinkService)
 local ComboService = require(script.Parent.ComboService)
+local DummyService = require(script.Parent.DummyService)
 local HealthService = require(script.Parent.HealthService)
 local StatusService = require(script.Parent.StatusService)
 
@@ -135,11 +138,11 @@ castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, castI
 		return
 	end
 	local spell = SpellConfig[spellId]
-	if not spell then
+	if not spell or not Loadout.has(player, spellId) then
 		return
 	end
 
-	local character = HealthService.getLivingCharacter(player)
+	local character = if RoundRules.canCast(player) then HealthService.getLivingCharacter(player) else nil
 	local readyAt = caster.readyAt[spellId] or 0
 	local wasCast = false
 	if character and now >= readyAt - CombatConfig.CooldownTolerance then
@@ -165,7 +168,8 @@ castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, castI
 end)
 
 -- Aplica un impacto. Devuelve el daño hecho y si el escudo lo anuló.
-local function hitPlayer(victim: Player, spell: SpellConfig.Spell): (number, boolean)
+local function hitPlayer(victim: Player, projectile: Projectile): (number, boolean)
+	local spell = projectile.spell
 	local character = HealthService.getLivingCharacter(victim)
 	if not character or HealthService.isProtected(victim) then
 		return 0, false
@@ -176,7 +180,7 @@ local function hitPlayer(victim: Player, spell: SpellConfig.Spell): (number, boo
 	if spell.Slow then
 		StatusService.slow(character, spell.Slow.Fraction, spell.Slow.Duration)
 	end
-	return HealthService.damage(victim, spell.Damage), false
+	return HealthService.damage(victim, spell.Damage, projectile.caster, projectile.spellId), false
 end
 
 -- Avanza un proyectil. Devuelve true cuando termina.
@@ -191,8 +195,11 @@ local function step(projectile: Projectile, dt: number): boolean
 	if wall then
 		hitFraction = wall.Distance / distance
 	end
-	for _, player in Players:GetPlayers() do
-		local character = if player ~= projectile.caster then HealthService.getLivingCharacter(player) else nil
+	-- Fuera de la ronda los proyectiles atraviesan a los demás jugadores.
+	local canHurt = RoundRules.canFight(projectile.caster)
+	for _, player in if canHurt then Players:GetPlayers() else {} do
+		local isRival = player ~= projectile.caster and RoundRules.canFight(player)
+		local character = if isRival then HealthService.getLivingCharacter(player) else nil
 		local center = character and SpellMath.getHitboxCenter(character)
 		local fraction = center and SpellMath.segmentHitbox(origin, displacement, center)
 		if fraction and (not hitFraction or fraction < hitFraction) then
@@ -205,7 +212,9 @@ local function step(projectile: Projectile, dt: number): boolean
 		local position = origin + displacement * hitFraction
 		local damage, blocked = 0, false
 		if victim then
-			damage, blocked = hitPlayer(victim, projectile.spell)
+			damage, blocked = hitPlayer(victim, projectile)
+		elseif wall then
+			damage = DummyService.hit(wall.Instance, projectile.spell.Damage)
 		end
 		spellEffect:FireAllClients("Impact", {
 			casterId = projectile.caster.UserId,
@@ -233,6 +242,15 @@ RunService.Heartbeat:Connect(function(dt)
 		if step(projectiles[index], dt) then
 			table.remove(projectiles, index)
 		end
+	end
+end)
+
+-- Nada en vuelo ni en recarga pasa de una fase a la siguiente.
+RoundRules.onPhaseChanged(function()
+	table.clear(projectiles)
+	ComboService.clear()
+	for _, caster in casters do
+		table.clear(caster.readyAt)
 	end
 end)
 

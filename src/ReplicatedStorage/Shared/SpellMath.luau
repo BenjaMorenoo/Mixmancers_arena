@@ -63,7 +63,7 @@ end
 function SpellMath.getArenaParams(): RaycastParams
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { workspace:WaitForChild("Arena") }
+	params.FilterDescendantsInstances = { workspace:WaitForChild("Arena"), workspace:WaitForChild("Lobby") }
 	params.RespectCanCollide = true
 	return params
 end

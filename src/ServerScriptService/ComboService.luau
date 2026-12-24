@@ -88,4 +88,9 @@ function ComboService.onImpact(caster: Player, element: string, position: Vector
 	})
 end
 
+-- Olvida los rastros, para que no pasen de una ronda a la siguiente.
+function ComboService.clear()
+	table.clear(trails)
+end
+
 return ComboService
