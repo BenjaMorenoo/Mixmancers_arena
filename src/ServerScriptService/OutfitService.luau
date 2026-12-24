@@ -1,17 +1,16 @@
 --!strict
--- Agrega varita, sombrero y capa al avatar. Son solo apariencia: no chocan, no
--- pesan y no cambian la zona de impacto.
+-- Viste al avatar con la varita, el sombrero y la capa que eligió el jugador, y
+-- los cambia si elige otros.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- Cada pieza va unida a un punto que ya trae el avatar R15.
-local PIECES = {
-	{ name = "Wand", part = "RightHand", attachment = "RightGripAttachment" },
-	{ name = "WizardHat", part = "Head", attachment = "HatAttachment" },
-	{ name = "Cape", part = "UpperTorso", attachment = "BodyBackAttachment" },
-}
+local Cosmetics = require(ReplicatedStorage.Shared.Cosmetics)
+
 -- Accesorios del avatar que ocuparían el mismo lugar.
 local REPLACED = { [Enum.AccessoryType.Hat] = true, [Enum.AccessoryType.Back] = true }
+
+local connections: { [Player]: { RBXScriptConnection } } = {}
 
 local OutfitService = {}
 
@@ -21,39 +20,33 @@ local function removeReplaced(instance: Instance)
 	end
 end
 
-function OutfitService.equip(character: Model)
-	local assets = ReplicatedStorage:FindFirstChild("Assets")
-	if not assets then
-		return
+local function disconnect(player: Player)
+	for _, connection in connections[player] or {} do
+		connection:Disconnect()
 	end
-	for _, info in PIECES do
-		local source = assets:FindFirstChild(info.name)
-		local body = character:FindFirstChild(info.part)
-		local place = body and body:FindFirstChild(info.attachment)
-		if source and source:IsA("MeshPart") and body and body:IsA("BasePart") and place and place:IsA("Attachment") then
-			local piece = source:Clone()
-			piece.Anchored = false
-			piece.CanCollide = false
-			piece.CanQuery = false
-			piece.CanTouch = false
-			piece.Massless = true
-			-- `Offset`, en el modelo, dice cómo queda respecto a ese punto.
-			local offset = (source:GetAttribute("Offset") :: CFrame?) or CFrame.identity
-			piece:PivotTo(body.CFrame * place.CFrame * offset)
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = body
-			weld.Part1 = piece
-			weld.Parent = piece
-			piece.Parent = character
+	connections[player] = nil
+end
+
+function OutfitService.equip(player: Player, character: Model)
+	disconnect(player)
+	local list = {}
+	for _, slot in Cosmetics.WearableSlots do
+		local function dress()
+			Cosmetics.dress(character, slot, Cosmetics.getWorn(player, slot))
 		end
+		dress()
+		table.insert(list, player:GetAttributeChangedSignal(Cosmetics.getLookAttribute(slot)):Connect(dress))
 	end
 	for _, child in character:GetChildren() do
 		removeReplaced(child)
 	end
 	-- Los accesorios pueden terminar de cargar después.
-	character.ChildAdded:Connect(function(child)
+	table.insert(list, character.ChildAdded:Connect(function(child)
 		task.defer(removeReplaced, child)
-	end)
+	end))
+	connections[player] = list
 end
+
+Players.PlayerRemoving:Connect(disconnect)
 
 return OutfitService

@@ -8,10 +8,15 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CombatConfig = require(ReplicatedStorage.Config.CombatConfig)
 local RoundConfig = require(ReplicatedStorage.Config.RoundConfig)
 local RoundRules = require(ReplicatedStorage.Shared.RoundRules)
+local DataService = require(script.Parent.DataService)
 local HealthService = require(script.Parent.HealthService)
 local LoadoutService = require(script.Parent.LoadoutService)
 local OutfitService = require(script.Parent.OutfitService)
+local OwnerService = require(script.Parent.OwnerService)
+local ProgressService = require(script.Parent.ProgressService)
 local ScoreService = require(script.Parent.ScoreService)
+local ShopService = require(script.Parent.ShopService)
+local StatsService = require(script.Parent.StatsService)
 
 -- Evita que dos jugadores aparezcan a la vez en el mismo punto.
 local SPAWN_RESERVE_TIME = 3
@@ -80,7 +85,8 @@ local function watchCharacter(player: Player, session: Session, character: Model
 		if not root or not character:IsDescendantOf(workspace) or root.Position.Y < RoundConfig.VoidHeight then
 			HealthService.eliminate(player, true)
 			return
-		elseif humanoid.Health <= 0 then
+		elseif humanoid.Health <= 0 or humanoid.Parent ~= character then
+			-- Sin Humanoid no se podría dañarlo.
 			HealthService.eliminate(player, false)
 			return
 		end
@@ -101,6 +107,7 @@ local function runPlayer(player: Player)
 	while player.Parent do
 		-- Quien llega a mitad de la ronda entra directo a la arena.
 		local zone = currentZone
+		ShopService.refresh(player)
 		session.mustReload = false
 		session.loadedZone = nil
 		player:SetAttribute("Zone", zone)
@@ -110,9 +117,9 @@ local function runPlayer(player: Player)
 		end)
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if ok and character and humanoid then
+		if ok and character and humanoid and player.Parent then
 			HealthService.register(player, character, humanoid, zone == "Arena")
-			OutfitService.equip(character)
+			OutfitService.equip(player, character)
 			session.loadedZone = zone
 			watchCharacter(player, session, character, humanoid)
 		elseif player.Parent then
@@ -201,8 +208,9 @@ end
 local function runResults()
 	setPhase("Results", RoundConfig.ResultsTime)
 	local standings = ScoreService.getStandings()
-	ScoreService.awardWins(standings)
 	roundEvent:FireAllClients("Results", standings)
+	ProgressService.onRoundEnded(standings)
+	StatsService.onRoundEnded()
 	task.wait(RoundConfig.ResultsTime)
 end
 
@@ -210,7 +218,11 @@ HealthService.onEliminated(function(elimination)
 	if RoundRules.getPhase() ~= "Round" then
 		return
 	end
+	if elimination.killer and elimination.creditSpellId then
+		StatsService.record(elimination.killer, "Kills", elimination.creditSpellId)
+	end
 	local isDecided = ScoreService.record(elimination)
+	ProgressService.onElimination(elimination)
 	roundEvent:FireAllClients("Elimination", {
 		victimId = elimination.victim.UserId,
 		victimName = elimination.victim.DisplayName,
@@ -225,7 +237,11 @@ HealthService.onEliminated(function(elimination)
 	end
 end)
 
+DataService.start()
+ProgressService.start()
 LoadoutService.start()
+ShopService.start()
+OwnerService.start()
 
 Players.PlayerRemoving:Connect(function(player)
 	sessions[player] = nil

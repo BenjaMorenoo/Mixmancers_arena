@@ -6,8 +6,10 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
-local SpellConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("SpellConfig"))
-local SpellMath = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SpellMath"))
+local CosmeticConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CosmeticConfig"))
+local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig"))
+local Cosmetics = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Cosmetics"))
+local SpellMath = require(ReplicatedStorage.Shared:WaitForChild("SpellMath"))
 local Options = require(script.Parent:WaitForChild("Options"))
 local PoseController = require(script.Parent:WaitForChild("PoseController"))
 local SoundController = require(script.Parent:WaitForChild("SoundController"))
@@ -20,6 +22,9 @@ local WHITE = Color3.new(1, 1, 1)
 local PARKED = CFrame.new(0, -500, 0)
 local BALL_SIZE = 1.3
 local LANCE_SIZE = Vector3.new(0.81, 0.81, 4.5)
+local GUST_SIZE = 2.6
+-- Quiebres del rayo a lo largo de su recorrido: posición de lado y de fondo.
+local BOLT = { { 0, -3.5 }, { 0.8, -1.4 }, { -0.8, 0.6 }, { 0.6, 2.6 }, { 0, 4.5 } }
 local SHIELD_SIZE = 8
 local SHIELD_FADE = 0.2
 -- Con 0, Roblox ignora las partes transparentes de la textura de runas.
@@ -31,6 +36,10 @@ local BURST_TIME = 0.22
 local MERGE_DISTANCE = 14
 local MAX_TIP_OFFSET = 8
 local GHOST_TIME = 0.45
+-- Radianes que gira la ráfaga sobre su recorrido por cada stud que avanza.
+local GUST_SPIN = 0.25
+local SWIRL_TIME = 0.6
+local SWIRL_SPIN = 9 -- radianes por segundo
 -- Lo que ya avanzó la animación cuando el servidor avisa de un lanzamiento.
 local REMOTE_CAST_TIME = 0.14
 
@@ -38,6 +47,7 @@ type Shot = {
 	part: BasePart,
 	trail: Trail,
 	emitters: { ParticleEmitter },
+	beams: { Beam },
 	light: PointLight,
 }
 type Flight = {
@@ -56,6 +66,7 @@ type Splash = { place: Attachment, emitters: { [string]: ParticleEmitter }, ligh
 type Bubble = { sphere: Part, dome: BasePart?, character: Model, remaining: number }
 type Frost = { emitter: ParticleEmitter, remaining: number }
 type Charge = { part: Part, character: Model, age: number, duration: number }
+type Swirl = { part: MeshPart, size: Vector3, pivot: CFrame, feet: Vector3, age: number }
 type Ghost = { model: Model, parts: { Part }, age: number, grows: boolean }
 
 local localPlayer = Players.LocalPlayer
@@ -66,12 +77,14 @@ local flights: { [string]: Flight } = {}
 local bursts: { Burst } = {}
 local charges: { Charge } = {}
 local ghosts: { Ghost } = {}
+local swirls: { Swirl } = {}
 local bubbles: { [number]: Bubble } = {}
 local frosts: { [Model]: Frost } = {}
 local splashes: { Splash } = {}
 local freeShots: { [string]: { Shot } } = {}
 local freeGlows: { Part } = {}
 local freeGhosts: { Ghost } = {}
+local freeSwirls: { Swirl } = {}
 local freeSpheres: { Part } = {}
 local freeDomes: { BasePart } = {}
 local freeFrosts: { ParticleEmitter } = {}
@@ -140,12 +153,43 @@ end
 -- Proyectiles
 ----------------------------------------------------------------------
 
--- El fuego es una esfera y el hielo una lanza: se distinguen también por forma.
+local function createBolt(part: BasePart, color: Color3): { Beam }
+	local beams = {}
+	local previous: Attachment? = nil
+	for _, point in BOLT do
+		local attachment = Instance.new("Attachment")
+		attachment.Position = Vector3.new(point[1], point[1] / 2, point[2])
+		attachment.Parent = part
+		if previous then
+			local beam = Instance.new("Beam")
+			beam.Attachment0 = previous
+			beam.Attachment1 = attachment
+			beam.Width0 = 0.7
+			beam.Width1 = 0.7
+			beam.Segments = 1
+			beam.FaceCamera = true
+			beam.LightEmission = 1
+			beam.Color = ColorSequence.new(color:Lerp(WHITE, 0.3))
+			beam.Transparency = NumberSequence.new(0)
+			beam.Enabled = false
+			beam.Parent = part
+			table.insert(beams, beam)
+		end
+		previous = attachment
+	end
+	return beams
+end
+
+-- Esfera de fuego, lanza de hielo, rayo quebrado y soplo de aire: se distinguen
+-- también por forma.
 local function createShot(spellId: string): Shot
 	local spell = SpellConfig[spellId]
 	local part: BasePart
 	local emitters = {}
+	local beams = {}
+	local halfWidth = BALL_SIZE / 2
 	if spell.Element == "Ice" then
+		halfWidth = 0.25
 		part = cloneAsset("IceLance") or createPart(Enum.PartType.Block, LANCE_SIZE, Enum.Material.Neon)
 		part.Size = LANCE_SIZE
 		part.Material = Enum.Material.Neon
@@ -171,6 +215,45 @@ local function createShot(spellId: string): Shot
 			SpreadAngle = Vector2.new(180, 180),
 			Rate = 20,
 			LightEmission = 1,
+		}))
+	elseif spellId == "Lightning" then
+		halfWidth = 0.35
+		-- El modelo, si existe en Assets, reemplaza al rayo de líneas.
+		local model = cloneAsset(spellId)
+		part = model or createPart(Enum.PartType.Block, Vector3.new(0.3, 0.3, 2), Enum.Material.Neon)
+		if not model then
+			part.Color = spell.Color:Lerp(WHITE, 0.5)
+			beams = createBolt(part, spell.Color)
+		end
+		table.insert(emitters, createEmitter(part, {
+			Texture = SPARK_TEXTURE,
+			Color = ColorSequence.new(spell.Color),
+			Size = fade(0.5, 0),
+			Lifetime = NumberRange.new(0.15, 0.3),
+			Speed = NumberRange.new(4, 10),
+			SpreadAngle = Vector2.new(180, 180),
+			Rate = 45,
+			LightEmission = 1,
+		}))
+	elseif spellId == "Gust" then
+		halfWidth = GUST_SIZE / 2
+		local model = cloneAsset(spellId)
+		part = model or createPart(Enum.PartType.Ball, Vector3.one * GUST_SIZE, Enum.Material.ForceField)
+		if not model then
+			part.Color = spell.Color
+		end
+		table.insert(emitters, createEmitter(part, {
+			Texture = SMOKE_TEXTURE,
+			Color = ColorSequence.new(spell.Color:Lerp(WHITE, 0.4)),
+			Transparency = fade(0.4, 1),
+			Size = NumberSequence.new(2.2, 3.4),
+			Lifetime = NumberRange.new(0.25, 0.4),
+			Speed = NumberRange.new(1, 4),
+			SpreadAngle = Vector2.new(180, 180),
+			Rotation = NumberRange.new(0, 360),
+			RotSpeed = NumberRange.new(300, 500),
+			Rate = 45,
+			LightEmission = 0.4,
 		}))
 	else
 		part = createPart(Enum.PartType.Ball, Vector3.one * BALL_SIZE, Enum.Material.Neon)
@@ -201,7 +284,6 @@ local function createShot(spellId: string): Shot
 		}))
 	end
 
-	local halfWidth = if spell.Element == "Ice" then 0.25 else BALL_SIZE / 2
 	local top = Instance.new("Attachment")
 	top.Position = Vector3.new(0, halfWidth, 0)
 	top.Parent = part
@@ -226,7 +308,7 @@ local function createShot(spellId: string): Shot
 	light.Color = spell.Color
 	light.Enabled = false
 	light.Parent = part
-	return { part = part, trail = trail, emitters = emitters, light = light }
+	return { part = part, trail = trail, emitters = emitters, beams = beams, light = light }
 end
 
 local function setShotActive(shot: Shot, active: boolean)
@@ -234,6 +316,9 @@ local function setShotActive(shot: Shot, active: boolean)
 	shot.light.Enabled = active and not Options.values.ReduceFlashes
 	for _, emitter in shot.emitters do
 		setEmitting(emitter, active)
+	end
+	for _, beam in shot.beams do
+		beam.Enabled = active
 	end
 	if not active then
 		-- Transparente y no lejos: moverlo ahora arrastraría la estela.
@@ -344,6 +429,12 @@ local function showImpact(spellId: string, position: Vector3)
 	if spell.Element == "Ice" then
 		splash(position, spell.Color, { Sparks = 22, Mist = 8 })
 		SoundController.play(spellId, position, 0.8, 0.8)
+	elseif spellId == "Lightning" then
+		splash(position, spell.Color, { Sparks = 26 })
+		SoundController.play(spellId, position, 0.8, 0.8)
+	elseif spellId == "Gust" then
+		splash(position, spell.Color, { Mist = 16 }, 0)
+		SoundController.play(spellId, position, 1.4, 0.6)
 	else
 		splash(position, spell.Color, { Sparks = 16, Flame = 14 })
 		SoundController.play(spellId, position, 0.7, 0.8)
@@ -405,6 +496,61 @@ local function showBlink(casterId: number, spellId: string, from: Vector3, to: V
 end
 
 ----------------------------------------------------------------------
+-- Muro de piedra y salto astral
+----------------------------------------------------------------------
+
+-- Polvo a lo largo de la base del muro.
+local function showDust(spellId: string, cframe: CFrame, sparks: number)
+	for _, x in { -4, 0, 4 } do
+		splash(cframe * Vector3.new(x, -3, 0), SpellConfig[spellId].Color, { Mist = 7, Sparks = sparks }, 0)
+	end
+end
+
+local function showWall(casterId: number, spellId: string, cframe: CFrame)
+	showDust(spellId, cframe, 0)
+	SoundController.play(spellId, cframe.Position)
+	local player = Players:GetPlayerByUserId(casterId)
+	if player and player.Character then
+		PoseController.cast(player.Character, spellId)
+	end
+end
+
+local function showWallEnd(spellId: string, cframe: CFrame, isBroken: boolean)
+	showDust(spellId, cframe, if isBroken then 10 else 0)
+	SoundController.play(spellId, cframe.Position, 1.3, if isBroken then 1 else 0.5)
+end
+
+-- Remolino que sube desde los pies. Devuelve false si falta su modelo.
+local function showSwirl(spellId: string, feet: Vector3): boolean
+	local swirl = table.remove(freeSwirls)
+	if not swirl then
+		local part = cloneAsset(spellId)
+		if not part then
+			return false
+		end
+		swirl = { part = part, size = part.Size, pivot = part.PivotOffset, feet = feet, age = 0 }
+	end
+	local item = swirl :: Swirl
+	item.feet = feet
+	item.age = 0
+	table.insert(swirls, item)
+	return true
+end
+
+local function showLeap(casterId: number, spellId: string, from: Vector3)
+	local color = SpellConfig[spellId].Color
+	if not showSwirl(spellId, from - Vector3.new(0, 3, 0)) then
+		showGhost(from, Vector3.zAxis, color, false)
+	end
+	splash(from - Vector3.new(0, 2.5, 0), color, { Sparks = 24, Mist = 10 })
+	SoundController.play(spellId, from)
+	local player = Players:GetPlayerByUserId(casterId)
+	if player and player.Character then
+		PoseController.cast(player.Character, spellId)
+	end
+end
+
+----------------------------------------------------------------------
 -- Lanzamientos
 ----------------------------------------------------------------------
 
@@ -450,12 +596,22 @@ function EffectsController.charge(character: Model, spellId: string)
 	})
 end
 
+-- Tono de la estela que eligió quien lanza, o el del hechizo.
+local function getTrailColor(casterId: number, spellId: string, colorId: string?): Color3
+	local caster = Players:GetPlayerByUserId(casterId)
+	local id = colorId or (caster and Cosmetics.getWorn(caster, "SpellColor"))
+	local cosmetic = if id then CosmeticConfig.Cosmetics[id] else nil
+	return (cosmetic and cosmetic.Color) or SpellConfig[spellId].Color
+end
+
+-- `colorId` es para la tienda, que muestra un color sin que nadie lo lleve.
 function EffectsController.launch(
 	casterId: number,
 	castId: number,
 	spellId: string,
 	origin: Vector3,
-	direction: Vector3
+	direction: Vector3,
+	colorId: string?
 )
 	local spell = SpellConfig[spellId]
 	local key = getKey(casterId, castId)
@@ -476,6 +632,7 @@ function EffectsController.launch(
 	shot.part:PivotTo(CFrame.lookAlong(origin + tipOffset, direction))
 	shot.part.Transparency = 0
 	shot.trail:Clear()
+	shot.trail.Color = ColorSequence.new(getTrailColor(casterId, spellId, colorId))
 	setShotActive(shot, true)
 	splash(origin + tipOffset, spell.Color, { Sparks = 6 }, 0)
 	SoundController.play(spellId, origin)
@@ -615,7 +772,8 @@ local function updateFlights(dt: number)
 		else
 			local merge = math.max(0, 1 - flight.travelled / math.min(MERGE_DISTANCE, flight.maxDistance))
 			local position = flight.origin + flight.direction * flight.travelled + flight.tipOffset * merge
-			flight.shot.part:PivotTo(CFrame.lookAlong(position, flight.direction))
+			local roll = if flight.spellId == "Gust" then flight.travelled * GUST_SPIN else 0
+			flight.shot.part:PivotTo(CFrame.lookAlong(position, flight.direction) * CFrame.Angles(0, 0, roll))
 		end
 	end
 end
@@ -672,6 +830,28 @@ local function updateGhosts(dt: number)
 			for _, part in item.parts do
 				part.Transparency = math.min(1, 0.25 + 0.75 * shown)
 			end
+		end
+	end
+end
+
+local function updateSwirls(dt: number)
+	for index = #swirls, 1, -1 do
+		local item = swirls[index]
+		item.age += dt
+		local progress = item.age / SWIRL_TIME
+		if progress >= 1 then
+			item.part.CFrame = PARKED
+			table.insert(freeSwirls, item)
+			table.remove(swirls, index)
+		else
+			-- Se estira hacia arriba y se cierra hasta desaparecer. PivotOffset no
+			-- crece con el tamaño, así que se escala aquí.
+			local width = math.min(1, progress * 5) * (1 - progress ^ 3)
+			local scale = Vector3.new(width, 0.3 + 1.2 * math.sqrt(progress), width)
+			local origin = CFrame.new(item.feet) * CFrame.Angles(0, item.age * SWIRL_SPIN, 0)
+			item.part.Size = (item.size * scale):Max(Vector3.one * 0.05)
+			item.part.CFrame = origin * (CFrame.new(item.pivot.Position * scale) * item.pivot.Rotation):Inverse()
+			item.part.Transparency = math.max(0, progress * 2 - 1)
 		end
 	end
 end
@@ -734,6 +914,12 @@ function EffectsController.start()
 				end
 			elseif kind == "Blink" then
 				showBlink(data.casterId, data.spellId, data.from, data.to)
+			elseif kind == "Wall" then
+				showWall(data.casterId, data.spellId, data.cframe)
+			elseif kind == "WallEnd" then
+				showWallEnd(data.spellId, data.cframe, data.isBroken)
+			elseif kind == "Leap" then
+				showLeap(data.casterId, data.spellId, data.from)
 			elseif kind == "Impact" then
 				onImpact(data)
 			end
@@ -745,6 +931,7 @@ function EffectsController.start()
 		updateBursts(dt)
 		updateCharges(dt)
 		updateGhosts(dt)
+		updateSwirls(dt)
 		updateBubbles(dt)
 		updateFrosts(dt)
 	end)

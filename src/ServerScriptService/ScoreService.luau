@@ -1,7 +1,6 @@
 --!strict
 -- Puntaje de la ronda. Se guarda como atributos del jugador, que llegan solos a
--- todos los clientes: Kills, Assists y Deaths son de la ronda; TotalKills y
--- Wins, de la visita (el guardado llega en la etapa 5).
+-- todos los clientes: Kills, Assists y Deaths. Los totales están en DataService.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -49,7 +48,6 @@ function ScoreService.record(elimination: HealthService.Elimination): boolean
 		return false
 	end
 	add(killer, "Kills")
-	add(killer, "TotalKills")
 	return get(killer, "Kills") >= RoundConfig.KillsToWin
 end
 
@@ -85,15 +83,10 @@ function ScoreService.getStandings(): { Standing }
 	return standings
 end
 
--- Suma la victoria al primer puesto, compartido si hay empate. Una ronda sin
--- eliminaciones no tiene ganador.
-function ScoreService.awardWins(standings: { Standing })
-	for _, standing in standings do
-		local player = Players:GetPlayerByUserId(standing.userId)
-		if player and standing.place == 1 and standing.kills > 0 then
-			add(player, "Wins")
-		end
-	end
+-- Gana el primer puesto, compartido si hay empate. Una ronda sin eliminaciones no
+-- tiene ganador.
+function ScoreService.isWinner(standing: Standing): boolean
+	return standing.place == 1 and standing.kills > 0
 end
 
 return ScoreService

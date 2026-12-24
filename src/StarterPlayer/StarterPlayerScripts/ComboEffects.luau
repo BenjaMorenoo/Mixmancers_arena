@@ -13,7 +13,6 @@ local SoundController = require(script.Parent:WaitForChild("SoundController"))
 
 local TRAIL_GROW_TIME = 0.2
 local TRAIL_FADE_TIME = 0.5
-local FIRE_LIGHT = 1.5
 
 -- El modelo de la nube mide 12 de radio y es opaco hasta esta fracción de él.
 local CLOUD_MODEL_RADIUS = 12
@@ -27,6 +26,56 @@ local PARKED = CFrame.new(0, -500, 0)
 local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
 local FLAKE_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds"
 local STEAM_RATE = 30
+
+-- Cómo se ve el rastro de cada elemento.
+type TrailStyle = {
+	pieces: { string }, -- modelos de Assets; el último suelta las partículas
+	flames: string?, -- el modelo que tiembla como una llama
+	light: number, -- brillo; con 0 no alumbra
+	spin: number, -- radianes por segundo
+	particleSize: number,
+	particleSpeed: NumberRange,
+	emission: number,
+}
+local TRAIL_STYLES: { [string]: TrailStyle } = {
+	-- Brasas que suben
+	Fire = {
+		pieces = { "FireTrailGround", "FireTrailFlames" },
+		flames = "FireTrailFlames",
+		light = 1.5,
+		spin = 0,
+		particleSize = 0.35,
+		particleSpeed = NumberRange.new(3, 6),
+		emission = 1,
+	},
+	-- Copos que flotan sobre la escarcha
+	Ice = {
+		pieces = { "IceTrail" },
+		light = 0,
+		spin = 0,
+		particleSize = 0.5,
+		particleSpeed = NumberRange.new(0.4, 1.2),
+		emission = 0.4,
+	},
+	-- Chispas que saltan
+	Lightning = {
+		pieces = { "LightningTrail" },
+		light = 0.7,
+		spin = 0,
+		particleSize = 0.45,
+		particleSpeed = NumberRange.new(4, 9),
+		emission = 1,
+	},
+	-- Motas que levanta el remolino
+	Wind = {
+		pieces = { "GustTrail" },
+		light = 0,
+		spin = -4,
+		particleSize = 0.4,
+		particleSpeed = NumberRange.new(2, 4),
+		emission = 0.4,
+	},
+}
 
 type Piece = { part: MeshPart, size: Vector3, pivot: CFrame }
 type TrailVisual = {
@@ -85,32 +134,33 @@ end
 
 local function createTrail(element: string): TrailVisual
 	local config = ComboConfig.Elements[element]
-	local isFire = element == "Fire"
+	local style = TRAIL_STYLES[element]
 	local flames: Piece? = nil
 	local light: PointLight? = nil
-	local pieces: { Piece }
-	if isFire then
-		local newFlames = createPiece("FireTrailFlames")
-		pieces = { createPiece("FireTrailGround"), newFlames }
-		flames = newFlames
+	local pieces: { Piece } = {}
+	for _, name in style.pieces do
+		local piece = createPiece(name)
+		table.insert(pieces, piece)
+		if name == style.flames then
+			flames = piece
+		end
+	end
+	if style.light > 0 then
 		local newLight = Instance.new("PointLight")
 		newLight.Color = config.Color
 		newLight.Range = 14
 		newLight.Enabled = false
-		newLight.Parent = newFlames.part
+		newLight.Parent = pieces[#pieces].part
 		light = newLight
-	else
-		pieces = { createPiece("IceTrail") }
 	end
 
-	-- Brasas que suben, o copos que flotan sobre la escarcha.
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Texture = FLAKE_TEXTURE
 	emitter.Color = ColorSequence.new(config.Color)
-	emitter.LightEmission = if isFire then 1 else 0.4
-	emitter.Size = NumberSequence.new(if isFire then 0.35 else 0.5, 0)
+	emitter.LightEmission = style.emission
+	emitter.Size = NumberSequence.new(style.particleSize, 0)
 	emitter.Lifetime = NumberRange.new(0.6, 1.2)
-	emitter.Speed = if isFire then NumberRange.new(3, 6) else NumberRange.new(0.4, 1.2)
+	emitter.Speed = style.particleSpeed
 	emitter.EmissionDirection = Enum.NormalId.Top
 	emitter.Enabled = false
 	emitter.Parent = pieces[#pieces].part
@@ -226,16 +276,17 @@ local function updateTrails(dt: number)
 		local grow = math.min(1, trail.age / TRAIL_GROW_TIME)
 		local height = grow * math.min(1, remaining / TRAIL_FADE_TIME)
 		local width = 0.4 + 0.6 * grow
+		local origin = trail.origin * CFrame.Angles(0, trail.age * TRAIL_STYLES[trail.element].spin, 0)
 		for _, piece in trail.pieces do
 			local flicker = 1
 			if piece == trail.flames then
 				local time = trail.age * 11 + trailId
 				flicker = 1 + 0.13 * math.sin(time) + 0.08 * math.sin(time * 2.3)
 			end
-			placePiece(piece, trail.origin, Vector3.new(width, height * flicker, width))
+			placePiece(piece, origin, Vector3.new(width, height * flicker, width))
 		end
 		if trail.light then
-			trail.light.Brightness = FIRE_LIGHT * height
+			trail.light.Brightness = TRAIL_STYLES[trail.element].light * height
 		end
 	end
 end

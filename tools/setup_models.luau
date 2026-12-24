@@ -18,6 +18,23 @@ local ASSETS = {
 	IceTrail = 98606920924762,
 	SteamCloud = 96626099829215,
 	SteamWisps = 96045238333581,
+	-- Hechizos de la tienda
+	Lightning = 80158845600667,
+	LightningTrail = 135664811607501,
+	Gust = 126075987109208,
+	GustTrail = 130600258340684,
+	StoneWall = 128468021966688,
+	StoneWallCracked = 105450776256193,
+	AstralLeap = 114411217167986,
+	-- Cosméticos de la tienda; ver CosmeticConfig
+	WandMoon = 113111042790556,
+	WandEmber = 118145715940779,
+	WandRoot = 73178223553954,
+	WandAstrolabe = 74814336798659,
+	HatForest = 112500085494396,
+	HatAstral = 99809295631777,
+	CapeForest = 91183024233285,
+	CapeAstral = 108892463880298,
 }
 -- Las piezas con que setup_art arma la arena y el lobby.
 local ARENA_PIECES = {
@@ -28,11 +45,11 @@ local ARENA_PIECES = {
 	escalera_8 = 105983390375908,
 	escalera_16 = 120180577195523,
 	columna_entera = 113620302200730,
-	columna_rota = 129464451993666,
+	columna_rota = 117139412978696,
 	arco_entero = 131179484851907,
-	arco_roto = 137980425985090,
+	arco_roto = 125320157503941,
 	estante_entero = 127568495400067,
-	estante_roto = 123491720390859,
+	estante_roto = 116074079295602,
 	libros_pila = 71847661819411,
 	libro_atril = 118408609137841,
 	telescopio_entero = 72903224437898,
@@ -40,6 +57,9 @@ local ARENA_PIECES = {
 	cristal_chico = 86107225517755,
 	cristal_mediano = 98529253033856,
 	cristal_grande = 103190337450478,
+	isla_chica = 127218891492525,
+	isla_mediana = 114847279371905,
+	isla_grande = 97132862218013,
 }
 
 local function import(parent, folderName, list)
@@ -72,21 +92,43 @@ local assets = import(ReplicatedStorage, "Assets", ASSETS)
 import(ServerStorage, "ArenaPieces", ARENA_PIECES)
 
 -- Punta de la varita, de donde salen los hechizos a la vista.
-local tip = Instance.new("Attachment")
-tip.Name = "Tip"
-tip.Position = Vector3.new(-0.058, 1.325, -0.03)
-tip.Parent = assets.Wand
+for name, position in {
+	Wand = Vector3.new(-0.058, 1.325, -0.03),
+	WandMoon = Vector3.new(0, 1.325, -0.051),
+	WandEmber = Vector3.new(0.002, 1.325, 0.029),
+	WandRoot = Vector3.new(0.01, 1.325, 0.072),
+	WandAstrolabe = Vector3.new(-0.014, 1.315, 0.009),
+} do
+	local tip = Instance.new("Attachment")
+	tip.Name = "Tip"
+	tip.Position = position
+	tip.Parent = assets[name]
+end
 assets.ArcaneShield.DoubleSided = true
 -- La apariencia importada no carga bien: se usa su textura directamente.
-for _, name in { "ArcaneShield", "FireTrailGround", "FireTrailFlames", "IceTrail", "SteamCloud", "SteamWisps" } do
-	local part = assets[name]
+for _, part in assets:GetChildren() do
 	local imported = part:FindFirstChildWhichIsA("SurfaceAppearance")
-	part.TextureID = imported.ColorMap
-	if name ~= "ArcaneShield" then
-		part.Color = Color3.new(1, 1, 1)
-		part.CastShadow = false
+	if imported then
+		part.TextureID = imported.ColorMap
+		imported:Destroy()
 	end
-	imported:Destroy()
+end
+for _, name in {
+	"FireTrailGround",
+	"FireTrailFlames",
+	"IceTrail",
+	"SteamCloud",
+	"SteamWisps",
+	"Lightning",
+	"LightningTrail",
+	"Gust",
+	"GustTrail",
+	"AstralLeap",
+	"StoneWall",
+	"StoneWallCracked",
+} do
+	assets[name].Color = Color3.new(1, 1, 1)
+	assets[name].CastShadow = string.find(name, "StoneWall") ~= nil
 end
 -- Con algo de transparencia, Roblox respeta la de la textura.
 assets.ArcaneShield.Transparency = 0.1
@@ -96,6 +138,11 @@ assets.SteamWisps.Material = Enum.Material.Plaster
 -- La nube no tiene fondo: así también tapa vista desde abajo o desde adentro.
 assets.SteamCloud.DoubleSided = true
 
--- Ajuste de cada prenda respecto al punto del avatar en que la pone OutfitService.
-assets.WizardHat:SetAttribute("Offset", CFrame.new(0, -0.25, 0))
-assets.Cape:SetAttribute("Offset", CFrame.new(0, 0.95, 0))
+-- Ajuste de cada prenda respecto al punto del avatar en que la pone Cosmetics.dress.
+-- Los sombreros van algo arriba y adelante, para que el pelo no los atraviese.
+for _, name in { "WizardHat", "HatForest", "HatAstral" } do
+	assets[name]:SetAttribute("Offset", CFrame.new(0, -0.05, -0.12))
+end
+for _, name in { "Cape", "CapeForest", "CapeAstral" } do
+	assets[name]:SetAttribute("Offset", CFrame.new(0, 0.95, 0))
+end

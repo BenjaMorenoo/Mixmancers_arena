@@ -14,6 +14,7 @@ export type Elimination = {
 	killer: Player?,
 	assists: { Player },
 	spellId: string?, -- nil si no fue por un hechizo
+	creditSpellId: string?, -- el que le dio la eliminación al rival, también en una caída
 	fell: boolean,
 }
 
@@ -24,6 +25,7 @@ type State = {
 	shield: ForceField?,
 	damageBy: { [Player]: number },
 	lastAttacker: Player?,
+	lastSpellId: string?,
 	eliminated: boolean,
 }
 
@@ -81,8 +83,10 @@ function HealthService.eliminate(victim: Player, fell: boolean, killer: Player?,
 
 	-- Caer, reiniciar el personaje o salir no le quita la eliminación al rival
 	-- que acaba de hacer daño.
+	local creditSpellId = spellId
 	if not killer and os.clock() - state.lastDamage <= CombatConfig.FallCreditTime then
 		killer = state.lastAttacker
+		creditSpellId = state.lastSpellId
 	end
 	if killer and not killer.Parent then
 		killer = nil
@@ -96,7 +100,14 @@ function HealthService.eliminate(victim: Player, fell: boolean, killer: Player?,
 
 	state.humanoid.Health = 0
 	for _, callback in eliminationCallbacks do
-		callback({ victim = victim, killer = killer, assists = assists, spellId = spellId, fell = fell })
+		callback({
+			victim = victim,
+			killer = killer,
+			assists = assists,
+			spellId = spellId,
+			creditSpellId = creditSpellId,
+			fell = fell,
+		})
 	end
 end
 
@@ -127,6 +138,7 @@ function HealthService.damage(victim: Player, amount: number, attacker: Player, 
 	local applied = math.min(amount, state.humanoid.Health)
 	state.lastDamage = os.clock()
 	state.lastAttacker = attacker
+	state.lastSpellId = spellId
 	state.damageBy[attacker] = (state.damageBy[attacker] or 0) + applied
 	if applied >= state.humanoid.Health then
 		HealthService.eliminate(victim, false, attacker, spellId)

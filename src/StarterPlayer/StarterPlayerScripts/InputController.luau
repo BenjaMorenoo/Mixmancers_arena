@@ -78,6 +78,18 @@ local function getBlinkTarget(character: Model, range: number): Vector3?
 	return feet + direction.Unit * range
 end
 
+-- El piso bajo la mira o, si está más lejos que el alcance, el punto más lejano.
+local function getWallTarget(origin: Vector3, range: number): Vector3
+	local cameraCFrame = workspace.CurrentCamera.CFrame
+	local look = cameraCFrame.LookVector
+	local start = cameraCFrame.Position + look * math.max(0, (origin - cameraCFrame.Position):Dot(look))
+	local hit = workspace:Raycast(start, look * range, arenaParams)
+	if hit and hit.Normal.Y > 0.5 then
+		return hit.Position
+	end
+	return origin + (look * Vector3.new(1, 0, 1)).Unit * range
+end
+
 local function request(spellId: string, target: Vector3)
 	lastCastId += 1
 	castSpell:FireServer(spellId, lastCastId, target)
@@ -105,6 +117,15 @@ local function cast(spellId: string)
 		if target then
 			request(spellId, target)
 		end
+		return
+	elseif spell.Kind == "Wall" then
+		local origin = SpellMath.getCastOrigin(character)
+		if origin then
+			request(spellId, getWallTarget(origin, spell.Range))
+		end
+		return
+	elseif spell.Kind == "Leap" then
+		request(spellId, Vector3.zero)
 		return
 	end
 

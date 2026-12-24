@@ -4,6 +4,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local StarterGui = game:GetService("StarterGui")
 
 local function create(className, properties)
@@ -29,7 +30,10 @@ Players.CharacterAutoLoads = false
 -- Remotos
 replace(ReplicatedStorage, "Remotes")
 local remotes = create("Folder", { Name = "Remotes", Parent = ReplicatedStorage })
-for _, name in { "CastSpell", "SpellEffect", "SelectSpell", "RoundEvent" } do
+for _, name in {
+	"CastSpell", "SpellEffect", "SelectSpell", "RoundEvent", "BuySpell", "SetOption", "ProgressEvent",
+	"BuyCosmetic", "EquipCosmetic",
+} do
 	create("RemoteEvent", { Name = name, Parent = remotes })
 end
 
@@ -67,10 +71,25 @@ for name, insets in {
 	RoundHUD = Enum.ScreenInsets.DeviceSafeInsets,
 	LobbyUI = Enum.ScreenInsets.DeviceSafeInsets,
 	OptionsUI = Enum.ScreenInsets.DeviceSafeInsets,
+	ShopUI = Enum.ScreenInsets.DeviceSafeInsets,
 } do
 	if not StarterGui:FindFirstChild(name) then
 		create("ScreenGui", { Name = name, ResetOnSpawn = false, ScreenInsets = insets, Parent = StarterGui })
 	end
+end
+-- El grimorio y la tienda van sobre el cuadro de monedas, que en un celular queda debajo.
+StarterGui.LobbyUI.DisplayOrder = 1
+StarterGui.ShopUI.DisplayOrder = 1
+-- El menú del dueño no va en StarterGui, que llega a todos: OwnerService lo copia
+-- solo a él.
+if not ServerStorage:FindFirstChild("OwnerMenu") then
+	create("ScreenGui", {
+		Name = "OwnerMenu",
+		ResetOnSpawn = false,
+		ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets,
+		DisplayOrder = 1,
+		Parent = ServerStorage,
+	})
 end
 
 -- Bloques. `parent` es la zona a la que pertenecen.
@@ -298,6 +317,91 @@ for _, x in { -14, 0, 14 } do
 		Parent = billboard,
 	})
 end
+
+-- Tienda: un maniquí sobre una tarima. ShopUI lo viste en la pantalla de cada uno.
+local stand = block(lobby, "ShopStand", V(7, 1, 7), origin + V(22, 0.5, 2), 60)
+stand.Color = Color3.fromRGB(74, 58, 112)
+create("ProximityPrompt", {
+	Name = "ShopPrompt",
+	ObjectText = "Tienda",
+	ActionText = "Probar cosméticos",
+	KeyboardKeyCode = Enum.KeyCode.R,
+	GamepadKeyCode = Enum.KeyCode.ButtonX,
+	MaxActivationDistance = 12,
+	RequiresLineOfSight = false,
+	Parent = stand,
+})
+local sign = create("BillboardGui", {
+	Name = "Sign",
+	Size = UDim2.fromScale(5, 1.2),
+	StudsOffset = V(0, 8.5, 0),
+	Parent = stand,
+})
+create("TextLabel", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	TextColor3 = Color3.fromRGB(255, 205, 80),
+	TextStrokeTransparency = 0.4,
+	Text = "Tienda",
+	Parent = sign,
+})
+-- Lo que choca es este bloque; el maniquí es solo para verse.
+block(lobby, "ShopBlocker", V(3, 6, 3), origin + V(22, 4, 2), 60).Transparency = 1
+
+local mannequin = Players:CreateHumanoidModelFromDescriptionAsync(
+	Instance.new("HumanoidDescription"),
+	Enum.HumanoidRigType.R15
+)
+mannequin.Name = "Mannequin"
+for _, child in mannequin:GetDescendants() do
+	if child:IsA("JointInstance") or child:IsA("Constraint") or child:IsA("NoCollisionConstraint") then
+		child:Destroy()
+	end
+end
+for _, child in mannequin:GetChildren() do
+	if not child:IsA("BasePart") then
+		child:Destroy()
+	else
+		child.Anchored = true
+		child.CanCollide = false
+		child.CanQuery = false
+		child.CanTouch = false
+		child.Color = Color3.fromRGB(205, 165, 110)
+	end
+end
+-- Sin articulaciones, cada parte se pone en su lugar una vez: brazo de la varita
+-- en la misma postura que PoseController.
+mannequin.HumanoidRootPart.CFrame = CFrame.identity
+for _, joint in {
+	{ "Root", "HumanoidRootPart", "LowerTorso" },
+	{ "Waist", "LowerTorso", "UpperTorso" },
+	{ "Neck", "UpperTorso", "Head" },
+	{ "RightShoulder", "UpperTorso", "RightUpperArm", V(22, 0, 10) },
+	{ "RightElbow", "RightUpperArm", "RightLowerArm", V(62, 0, 0) },
+	{ "RightWrist", "RightLowerArm", "RightHand", V(-20, 0, 0) },
+	{ "LeftShoulder", "UpperTorso", "LeftUpperArm", V(0, 0, -6) },
+	{ "LeftElbow", "LeftUpperArm", "LeftLowerArm" },
+	{ "LeftWrist", "LeftLowerArm", "LeftHand" },
+	{ "RightHip", "LowerTorso", "RightUpperLeg" },
+	{ "RightKnee", "RightUpperLeg", "RightLowerLeg" },
+	{ "RightAnkle", "RightLowerLeg", "RightFoot" },
+	{ "LeftHip", "LowerTorso", "LeftUpperLeg" },
+	{ "LeftKnee", "LeftUpperLeg", "LeftLowerLeg" },
+	{ "LeftAnkle", "LeftLowerLeg", "LeftFoot" },
+} do
+	local from, to = mannequin[joint[2]], mannequin[joint[3]]
+	local degrees = joint[4] or V(0, 0, 0)
+	local turn = CFrame.fromEulerAnglesYXZ(math.rad(degrees.X), math.rad(degrees.Y), math.rad(degrees.Z))
+	local name = `{joint[1]}RigAttachment`
+	to.CFrame = from.CFrame * from[name].CFrame * turn * to[name].CFrame:Inverse()
+end
+mannequin.PrimaryPart = mannequin.HumanoidRootPart
+mannequin.PrimaryPart.Transparency = 1
+local lowest = math.min(mannequin.LeftFoot.Position.Y - mannequin.LeftFoot.Size.Y / 2, 0)
+mannequin:PivotTo(CFrame.lookAlong(origin + V(22, 1 - lowest, 2), V(-1, 0, 0)))
+mannequin.Parent = lobby
 lobby.Parent = workspace
 
 print("Mixmancers: lugar preparado; faltan setup_models y setup_art")

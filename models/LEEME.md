@@ -40,7 +40,7 @@
 
 La punta de las cuatro varitas está en el mismo lugar que la básica respecto al mango; el `Tip` cambia porque se mide desde el centro de cada malla, con los ejes que ya usa `setup_models.luau`. Sombreros y capas usan el mismo origen que los básicos. En las islas, el origen es el centro de la superficie con pasto, y las rocas sueltas son parte de la misma malla.
 
-Números en Roblox. **Pendiente:** `tools/setup_models.luau` y `tools/setup_art.luau` todavía no los incluyen; ejecutarlos quitaría de Studio lo de esta sección.
+Números en Roblox. `tools/setup_models.luau` y `tools/setup_art.luau` ya los incluyen.
 
 | Pieza | Número | Nombre en `ReplicatedStorage/Assets` |
 | --- | --- | --- |
@@ -62,7 +62,34 @@ Números en Roblox. **Pendiente:** `tools/setup_models.luau` y `tools/setup_art.
 | arco_roto (corregido) | 125320157503941 | donde estaba |
 | estante_roto (corregido) | 116074079295602 | donde estaba |
 
-Sombreros y capas usan el mismo `Offset` que los básicos.
+Las capas usan el mismo `Offset` que la básica. Los tres sombreros, también el básico, van en `(0, -0.05, -0.12)`, para que el pelo no los atraviese por delante.
+
+## Hechizos de la etapa 5
+
+| Archivo (`fbx/`) | Triángulos | Máximo | Medidas en studs (ancho × fondo × alto) | Origen |
+| --- | --- | --- | --- | --- |
+| rayo | 136 | 500 | 2,9 × 7 × 1,5 | centro; la punta es el frente |
+| rastro_rayo | 383 | 500 | radio 5,9 × 2,2 | punto del impacto |
+| rafaga | 288 | 500 | 2,9 × 3,9 × 3 | centro; gira sobre su eje de vuelo |
+| rastro_rafaga | 360 | 500 | radio 6 × 2,4 | punto del impacto |
+| muro_piedra | 494 | 500 | 12 × 3,5 × 9,4 | centro del muro, a 4 studs del piso |
+| muro_piedra_agrietado | 580 | 600 | 12 × 3,7 × 9,4 | igual que el entero |
+| impulso_astral | 352 | 500 | radio 3,5 × 5,7 | piso, entre los pies |
+
+| Pieza | Número | Nombre en `ReplicatedStorage/Assets` |
+| --- | --- | --- |
+| rayo | 80158845600667 | Lightning |
+| rastro_rayo | 135664811607501 | LightningTrail |
+| rafaga | 126075987109208 | Gust |
+| rastro_rafaga | 130600258340684 | GustTrail |
+| muro_piedra | 128468021966688 | StoneWall |
+| muro_piedra_agrietado | 105450776256193 | StoneWallCracked |
+| impulso_astral | 114411217167986 | AstralLeap |
+
+- **Muro:** calza con las cinco piedras de `WallService` (12 × 8 × 2, con sus anchos y altos) y baja 1,5 studs bajo el piso. Los escombros sobresalen hasta 0,9 studs por lado y no chocan: el modelo es solo visual y las piedras invisibles dan la colisión. No hay que ajustarlo a 12 × 8 × 2, porque se deformaría. El agrietado pasa de 500 triángulos por las grietas de ambas caras. Las puntas gastadas dejan libre parte de la esquina superior, donde el bloque que choca sigue existiendo.
+- **Formas, para no depender del color:** rayo, vetas quebradas que se ramifican; ráfaga, brazos curvos en espiral; hielo, placa con púas; fuego, placas con llamas.
+- **En Studio:** llevan la textura `paleta_hechizos_256`. Con Neon se ven casi igual, así que usan SmoothPlastic; el brillo viene de las luces y chispas del código.
+- `rastro_rafaga` e `impulso_astral` giran sobre su eje vertical, y el impulso crece hacia arriba (`ComboEffects` y `EffectsController`).
 
 ## Al importar
 
@@ -76,4 +103,4 @@ Sombreros y capas usan el mismo `Offset` que los básicos.
 
 ## Rehacer
 
-`crear_modelos.py` genera las mallas y texturas, `crear_efectos.py` las de los rastros y el vapor, `crear_cosmeticos_islas.py` las de los cosméticos y las islas, `revisar_exportar.py` revisa y exporta, `crear_vistas.py` y `crear_vistas_2.py` hacen las imágenes. Se ejecutan dentro de Blender.
+`crear_modelos.py` genera las mallas y texturas, `crear_efectos.py` las de los rastros y el vapor, `crear_cosmeticos_islas.py` las de los cosméticos y las islas, `crear_hechizos.py` las de los hechizos de la etapa 5, `revisar_exportar.py` revisa y exporta, `crear_vistas.py`, `crear_vistas_2.py` y `crear_vistas_3.py` hacen las imágenes. Se ejecutan dentro de Blender.

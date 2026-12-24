@@ -245,6 +245,14 @@ dress(workspace.Arena, function()
 		glow.Color = CRYSTAL_COLORS[2]
 		glow.Material = Enum.Material.Glass
 	end
+	-- Islas vacías en el horizonte
+	for _, info in {
+		{ "isla_grande", V(-60, -14, -255), 0.6 },
+		{ "isla_mediana", V(235, 4, -70), 2.2 },
+		{ "isla_chica", V(-205, 16, 95), 4.1 },
+	} do
+		stand(info[1], CFrame.new(info[2]) * CFrame.Angles(0, info[3], 0), 1).CastShadow = false
+	end
 end)
 
 dress(workspace.Lobby, function()

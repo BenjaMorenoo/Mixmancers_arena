@@ -1,5 +1,5 @@
 --!strict
--- Hechizo que cada jugador lleva en cada acción. LoadoutService lo guarda como
+-- Hechizo que cada jugador lleva en cada acción. DataService lo publica como
 -- atributo del jugador; sin atributo, vale el inicial.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

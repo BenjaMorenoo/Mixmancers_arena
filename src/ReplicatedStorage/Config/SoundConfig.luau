@@ -46,6 +46,41 @@ local SoundConfig: { [string]: Sound } = {
 		Volume = 0.8,
 		PlaybackSpeed = 1,
 	},
+	-- Chispazo
+	Lightning = {
+		Options = { 9114277757, 9114277402, 9114277338 },
+		Choice = 1,
+		Volume = 0.7,
+		PlaybackSpeed = 1.2,
+	},
+	-- Soplo
+	Gust = {
+		Options = { 9120718279, 9120710327, 9120716440 },
+		Choice = 1,
+		Volume = 0.9,
+		PlaybackSpeed = 1,
+	},
+	-- Rocas, al levantarse y al romperse
+	StoneWall = {
+		Options = { 9118588165, 9118587494, 9119037874 },
+		Choice = 1,
+		Volume = 0.9,
+		PlaybackSpeed = 0.8,
+	},
+	-- Zumbido mágico
+	AstralLeap = {
+		Options = { 9116411491, 9116411556, 9114335861 },
+		Choice = 1,
+		Volume = 0.7,
+		PlaybackSpeed = 1.2,
+	},
+	-- Campana, al descubrir una mezcla
+	Discovery = {
+		Options = { 9116224192, 9116394876, 9116394545 },
+		Choice = 1,
+		Volume = 0.8,
+		PlaybackSpeed = 1.3,
+	},
 	-- Siseo largo
 	Steam = {
 		Options = { 9113079144, 9113073932, 9113073910 },

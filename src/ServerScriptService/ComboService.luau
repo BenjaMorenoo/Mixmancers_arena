@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local ComboConfig = require(ReplicatedStorage.Config.ComboConfig)
 local SpellMath = require(ReplicatedStorage.Shared.SpellMath)
+local ProgressService = require(script.Parent.ProgressService)
 
 type Trail = { id: number, element: string, position: Vector3, expiresAt: number }
 
@@ -71,6 +72,7 @@ function ComboService.onImpact(caster: Player, element: string, position: Vector
 			trailId = trail.id,
 			position = floor.Position,
 		})
+		ProgressService.onCombo(caster, comboId)
 		return
 	end
 

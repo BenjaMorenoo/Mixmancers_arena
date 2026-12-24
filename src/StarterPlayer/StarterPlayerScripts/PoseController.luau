@@ -67,6 +67,32 @@ local CLIPS: { [string]: Clip } = {
 		{ time = 0.2, pose = { Waist = V(0, 75, 0), Neck = V(0, -40, 0), RightShoulder = V(80, 0, -35), RightElbow = V(40, 0, 0), LeftShoulder = V(20, 0, -70) } },
 		{ time = 0.35, pose = HOLD },
 	} },
+	-- Latigazo desde arriba.
+	Lightning = { duration = 0.4, fade = 0.1, keys = {
+		{ time = 0, pose = HOLD },
+		{ time = 0.12, pose = { Waist = V(8, 0, 0), RightShoulder = V(178, 0, 6), RightElbow = V(25, 0, 0), RightWrist = V(-30, 0, 0), LeftShoulder = V(80, 0, 0) } },
+		{ time = 0.2, pose = { Waist = V(-14, 8, 0), RightShoulder = V(88, 0, -4), RightElbow = V(0, 0, 0), RightWrist = V(-88, 0, 0), LeftShoulder = V(-20, 0, -25) } },
+		{ time = 0.4, pose = HOLD },
+	} },
+	-- Barrido de lado a lado.
+	Gust = { duration = 0.42, fade = 0.1, keys = {
+		{ time = 0, pose = HOLD },
+		{ time = 0.12, pose = { Waist = V(0, 40, 0), RightShoulder = V(85, 0, -45), RightElbow = V(50, 0, 0), RightWrist = V(-60, 0, 0) } },
+		{ time = 0.24, pose = { Waist = V(0, -40, 0), RightShoulder = V(88, 0, 50), RightElbow = V(5, 0, 0), RightWrist = V(-80, 0, 0), LeftShoulder = V(20, 0, -35) } },
+		{ time = 0.42, pose = HOLD },
+	} },
+	-- Levanta algo pesado con los dos brazos.
+	StoneWall = { duration = 0.45, fade = 0.08, keys = {
+		{ time = 0, pose = { Waist = V(-28, 0, 0), RightShoulder = V(25, 0, 10), RightElbow = V(15, 0, 0), LeftShoulder = V(25, 0, -10), LeftElbow = V(15, 0, 0) } },
+		{ time = 0.2, pose = { Waist = V(10, 0, 0), RightShoulder = V(140, 0, 12), RightElbow = V(20, 0, 0), LeftShoulder = V(140, 0, -12), LeftElbow = V(20, 0, 0) } },
+		{ time = 0.45, pose = HOLD },
+	} },
+	-- Brazos abajo para el impulso.
+	AstralLeap = { duration = 0.6, fade = 0.08, keys = {
+		{ time = 0, pose = { Waist = V(-15, 0, 0), RightShoulder = V(120, 0, 10), LeftShoulder = V(120, 0, -10) } },
+		{ time = 0.15, pose = { Waist = V(8, 0, 0), Neck = V(18, 0, 0), RightShoulder = V(-25, 0, 25), LeftShoulder = V(-25, 0, -25) } },
+		{ time = 0.6, pose = HOLD },
+	} },
 	Victory = { duration = 1.2, loop = true, fade = 0.25, keys = {
 		{ time = 0, pose = { Waist = V(6, 0, 0), Neck = V(14, 0, 0), RightShoulder = V(150, 0, 20), RightElbow = V(35, 0, 0), RightWrist = V(-70, 0, 0), LeftShoulder = V(20, 0, -45), LeftElbow = V(95, 0, 0) } },
 		{ time = 0.4, pose = { Waist = V(10, 10, 0), Neck = V(18, 0, 0), RightShoulder = V(176, 0, 10), RightElbow = V(0, 0, 0), RightWrist = V(-88, 0, 0), LeftShoulder = V(35, 0, -50), LeftElbow = V(110, 0, 0) } },

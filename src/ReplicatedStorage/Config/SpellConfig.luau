@@ -7,14 +7,17 @@ export type Spell = {
 	ShortName: string, -- para los botones
 	Description: string,
 	Category: "Attack" | "Defense" | "Mobility", -- acciones que lo aceptan
-	Kind: "Projectile" | "Shield" | "Blink",
+	Kind: "Projectile" | "Shield" | "Blink" | "Wall" | "Leap",
+	Price: number?, -- en monedas; sin precio, todos lo tienen
 	Element: string?, -- rastro que deja; ver ComboConfig
 	Damage: number,
 	Cooldown: number,
 	Range: number,
 	Speed: number,
 	CastTime: number,
-	Duration: number?, -- cuánto dura el escudo
+	Duration: number?, -- cuánto dura el escudo o el muro
+	Health: number?, -- daño que aguanta el muro
+	Push: number?, -- cuánto empuja a la víctima
 	Slow: { Fraction: number, Duration: number }?,
 	Color: Color3,
 }
@@ -49,7 +52,38 @@ local SpellConfig: { [string]: Spell } = {
 		Slow = { Fraction = 0.4, Duration = 2 },
 		Color = Color3.fromRGB(110, 210, 255),
 	},
-	-- El escudo y el destello actúan al instante: sirven para reaccionar.
+	Lightning = {
+		DisplayName = "Rayo",
+		ShortName = "Rayo",
+		Description = "15 de daño. Muy veloz.",
+		Category = "Attack",
+		Kind = "Projectile",
+		Price = 500,
+		Element = "Lightning",
+		Damage = 15,
+		Cooldown = 2.5,
+		Range = 140,
+		Speed = 160,
+		CastTime = 0.2,
+		Color = Color3.fromRGB(235, 255, 80),
+	},
+	Gust = {
+		DisplayName = "Ráfaga",
+		ShortName = "Ráfaga",
+		Description = "5 de daño. Empuja 25 studs.",
+		Category = "Attack",
+		Kind = "Projectile",
+		Price = 800,
+		Element = "Wind",
+		Damage = 5,
+		Cooldown = 6,
+		Range = 40,
+		Speed = 80,
+		CastTime = 0.2,
+		Push = 25,
+		Color = Color3.fromRGB(140, 255, 190),
+	},
+	-- Las defensas y movilidades actúan al instante: sirven para reaccionar.
 	ArcaneShield = {
 		DisplayName = "Escudo arcano",
 		ShortName = "Escudo",
@@ -76,6 +110,36 @@ local SpellConfig: { [string]: Spell } = {
 		Speed = 0,
 		CastTime = 0,
 		Color = Color3.fromRGB(165, 90, 255),
+	},
+	StoneWall = {
+		DisplayName = "Muro de piedra",
+		ShortName = "Muro",
+		Description = "Cubre 4 s. Se rompe con 60 de daño.",
+		Category = "Defense",
+		Kind = "Wall",
+		Price = 800,
+		Damage = 0,
+		Cooldown = 10,
+		Range = 15,
+		Speed = 0,
+		CastTime = 0,
+		Duration = 4,
+		Health = 60,
+		Color = Color3.fromRGB(196, 150, 105),
+	},
+	AstralLeap = {
+		DisplayName = "Salto astral",
+		ShortName = "Salto",
+		Description = "Te eleva 30 studs.",
+		Category = "Mobility",
+		Kind = "Leap",
+		Price = 1200,
+		Damage = 0,
+		Cooldown = 7,
+		Range = 30,
+		Speed = 0,
+		CastTime = 0,
+		Color = Color3.fromRGB(255, 125, 215),
 	},
 }
 

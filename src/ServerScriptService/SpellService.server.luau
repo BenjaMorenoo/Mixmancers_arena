@@ -16,10 +16,16 @@ local BlinkService = require(script.Parent.BlinkService)
 local ComboService = require(script.Parent.ComboService)
 local DummyService = require(script.Parent.DummyService)
 local HealthService = require(script.Parent.HealthService)
+local MovementService = require(script.Parent.MovementService)
+local StatsService = require(script.Parent.StatsService)
 local StatusService = require(script.Parent.StatusService)
+local WallService = require(script.Parent.WallService)
 
 -- El punto apuntado se mide desde la cámara, algo más lejos que el alcance.
 local AIM_DISTANCE_MARGIN = 20
+-- Studs que se le permiten de más a quien empuja la ráfaga o hace un salto
+-- astral, sobre lo que mueve el hechizo.
+local MOVE_MARGIN = 8
 
 local castSpell = ReplicatedStorage.Remotes.CastSpell
 local spellEffect = ReplicatedStorage.Remotes.SpellEffect
@@ -116,14 +122,37 @@ end
 
 local function blink(player: Player, character: Model, spellId: string, target: Vector3): boolean
 	local from, to = BlinkService.blink(character, target, SpellConfig[spellId].Range)
-	if not from then
+	if not from or not to then
 		return false
 	end
+	MovementService.shift(player, to - from)
 	spellEffect:FireAllClients("Blink", { casterId = player.UserId, spellId = spellId, from = from, to = to })
 	return true
 end
 
--- `target` es el punto apuntado o el destino del destello. El escudo lo ignora.
+local function raiseWall(player: Player, character: Model, spellId: string, target: Vector3): boolean
+	local cframe = WallService.raise(character, spellId, target)
+	if not cframe then
+		return false
+	end
+	spellEffect:FireAllClients("Wall", { casterId = player.UserId, spellId = spellId, cframe = cframe })
+	return true
+end
+
+-- Cada cliente mueve a su personaje, así que el salto lo aplica el suyo al
+-- recibir este aviso.
+local function leap(player: Player, character: Model, spellId: string): boolean
+	MovementService.allow(player, 0, SpellConfig[spellId].Range + MOVE_MARGIN)
+	spellEffect:FireAllClients("Leap", {
+		casterId = player.UserId,
+		spellId = spellId,
+		from = SpellMath.getHitboxCenter(character),
+	})
+	return true
+end
+
+-- `target` es el punto apuntado, el destino del destello o el lugar del muro. El
+-- escudo y el salto lo ignoran.
 castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, castId: unknown, target: unknown)
 	-- Una solicitud ya en camino puede llegar después de PlayerRemoving.
 	if not player.Parent then
@@ -142,6 +171,8 @@ castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, castI
 		return
 	end
 
+	-- Que nadie lance desde un lugar al que no pudo llegar.
+	MovementService.check(player)
 	local character = if RoundRules.canCast(player) then HealthService.getLivingCharacter(player) else nil
 	local readyAt = caster.readyAt[spellId] or 0
 	local wasCast = false
@@ -152,12 +183,17 @@ castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, castI
 			wasCast = raiseShield(player, character, spellId)
 		elseif spell.Kind == "Blink" then
 			wasCast = blink(player, character, spellId, target)
+		elseif spell.Kind == "Wall" then
+			wasCast = raiseWall(player, character, spellId, target)
+		elseif spell.Kind == "Leap" then
+			wasCast = leap(player, character, spellId)
 		end
 	end
 
 	if wasCast then
 		-- Se suma desde readyAt para que la tolerancia no acelere el ritmo.
 		caster.readyAt[spellId] = math.max(now, readyAt) + spell.Cooldown
+		StatsService.record(player, "Uses", spellId)
 	else
 		spellEffect:FireClient(player, "Rejected", {
 			castId = castId,
@@ -180,7 +216,17 @@ local function hitPlayer(victim: Player, projectile: Projectile): (number, boole
 	if spell.Slow then
 		StatusService.slow(character, spell.Slow.Fraction, spell.Slow.Duration)
 	end
-	return HealthService.damage(victim, spell.Damage, projectile.caster, projectile.spellId), false
+	StatsService.record(projectile.caster, "Hits", projectile.spellId)
+	local damage = HealthService.damage(victim, spell.Damage, projectile.caster, projectile.spellId)
+	if spell.Push then
+		-- Lo aplica el cliente de la víctima, que es quien mueve a su personaje.
+		local direction = projectile.direction * Vector3.new(1, 0, 1)
+		if direction.Magnitude > 0.01 then
+			MovementService.allow(victim, spell.Push + MOVE_MARGIN, 0)
+			spellEffect:FireClient(victim, "Push", { displacement = direction.Unit * spell.Push })
+		end
+	end
+	return damage, false
 end
 
 -- Avanza un proyectil. Devuelve true cuando termina.
@@ -213,7 +259,7 @@ local function step(projectile: Projectile, dt: number): boolean
 		local damage, blocked = 0, false
 		if victim then
 			damage, blocked = hitPlayer(victim, projectile)
-		elseif wall then
+		elseif wall and not WallService.hit(wall.Instance, projectile.spell.Damage) then
 			damage = DummyService.hit(wall.Instance, projectile.spell.Damage)
 		end
 		spellEffect:FireAllClients("Impact", {
@@ -249,6 +295,7 @@ end)
 RoundRules.onPhaseChanged(function()
 	table.clear(projectiles)
 	ComboService.clear()
+	WallService.clear()
 	for _, caster in casters do
 		table.clear(caster.readyAt)
 	end

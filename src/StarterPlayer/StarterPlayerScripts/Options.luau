@@ -1,7 +1,9 @@
 --!strict
--- Opciones del jugador: partículas, destellos y sensibilidad. Duran la visita;
--- guardarlas llega con el guardado de datos.
+-- Opciones del jugador: partículas, destellos y sensibilidad. El servidor guarda
+-- las que cambia y las devuelve como atributos Option_<nombre>.
 
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
 export type Values = {
@@ -10,6 +12,8 @@ export type Values = {
 	Sensitivity: number, -- multiplica la de cada control
 }
 
+local localPlayer = Players.LocalPlayer
+local setOption = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SetOption")
 local isTouch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
 
 local Options = {
@@ -23,15 +27,32 @@ local Options = {
 
 local callbacks: { () -> () } = {}
 
-function Options.set(name: string, value: any)
+local function apply(name: string, value: any)
 	(Options.values :: any)[name] = value
 	for _, callback in callbacks do
 		callback()
 	end
 end
 
+function Options.set(name: string, value: any)
+	apply(name, value)
+	setOption:FireServer(name, value)
+end
+
 function Options.onChanged(callback: () -> ())
 	table.insert(callbacks, callback)
+end
+
+for name in Options.values :: any do
+	local attribute = `Option_{name}`
+	local function applySaved()
+		local value = localPlayer:GetAttribute(attribute)
+		if value ~= nil then
+			apply(name, value)
+		end
+	end
+	localPlayer:GetAttributeChangedSignal(attribute):Connect(applySaved)
+	applySaved()
 end
 
 return Options

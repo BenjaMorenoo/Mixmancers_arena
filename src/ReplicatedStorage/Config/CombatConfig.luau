@@ -32,9 +32,20 @@ return {
 	MaxRequestsPerSecond = 10,
 	-- Margen de recarga para compensar variaciones de red.
 	CooldownTolerance = 0.1,
-	-- Studs extra que admite el destello: por la latencia, el servidor ve al
-	-- jugador algo más atrás de donde está.
+	-- Studs extra que admiten el destello y el muro: por la latencia, el servidor
+	-- ve al jugador algo más atrás de donde está.
 	BlinkTolerance = 4,
+
+	-- Movimientos imposibles, que MovementService corrige. En studs y segundos. Si
+	-- corrige a alguien que juega limpio, subir las reservas.
+	Movement = {
+		SpeedTolerance = 1.25, -- veces la velocidad normal
+		TravelReserve = 32, -- cubre 1,6 s de atraso de la red
+		ClimbSpeed = 20,
+		ClimbReserve = 30,
+		MaxAirTime = 3, -- en el aire sin bajar
+		ExtraTime = 2, -- cuánto se espera el efecto de un hechizo que mueve
+	},
 
 	Camera = {
 		Height = 5, -- sobre los pies
