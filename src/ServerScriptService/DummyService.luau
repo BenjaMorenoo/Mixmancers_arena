@@ -17,7 +17,11 @@ local function setHealth(dummy: Instance, value: number)
 	health[dummy] = value
 	local label = dummy:FindFirstChild("HealthLabel", true)
 	if label and label:IsA("TextLabel") then
-		label.Text = tostring(value)
+		label.Text = `Vida {value}/{CombatConfig.MaxHealth}`
+	end
+	local fill = dummy:FindFirstChild("HealthFill", true)
+	if fill and fill:IsA("Frame") then
+		fill.Size = UDim2.fromScale(value / CombatConfig.MaxHealth, 1)
 	end
 end
 

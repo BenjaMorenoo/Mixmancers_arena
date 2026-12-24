@@ -6,11 +6,14 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("CombatConfig"))
+local FeelConfig = require(ReplicatedStorage.Config:WaitForChild("FeelConfig"))
 local SpellConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("SpellConfig"))
 local Loadout = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Loadout"))
 local RoundRules = require(ReplicatedStorage.Shared:WaitForChild("RoundRules"))
 local SpellMath = require(ReplicatedStorage.Shared:WaitForChild("SpellMath"))
+local CameraFeel = require(script.Parent:WaitForChild("CameraFeel"))
 local EffectsController = require(script.Parent:WaitForChild("EffectsController"))
+local Haptics = require(script.Parent:WaitForChild("Haptics"))
 
 -- Un punto muy cercano haría girar el tiro si el servidor ve al personaje unos
 -- studs más atrás, así que se aleja hasta esta distancia.
@@ -24,6 +27,7 @@ local spellEffect = remotes:WaitForChild("SpellEffect")
 local readyAt: { [string]: number } = {}
 local lastCastId = 0
 local arenaParams: RaycastParams
+local pressCallbacks: { (string, boolean) -> () } = {}
 
 local InputController = {}
 
@@ -95,17 +99,25 @@ local function request(spellId: string, target: Vector3)
 	castSpell:FireServer(spellId, lastCastId, target)
 end
 
-local function cast(spellId: string)
+local function notifyPress(action: string, isAccepted: boolean)
+	for _, callback in pressCallbacks do
+		callback(action, isAccepted)
+	end
+end
+
+local function cast(action: string, spellId: string)
 	local spell = SpellConfig[spellId]
 	local character = getLivingCharacter()
 	local now = os.clock()
-	if not character or GuiService.MenuIsOpen or now < (readyAt[spellId] or 0) then
+	if not character or GuiService.MenuIsOpen then
 		return
 	end
-	if not RoundRules.canCast(localPlayer) then
+	if now < (readyAt[spellId] or 0) or not RoundRules.canCast(localPlayer) then
+		notifyPress(action, false)
 		return
 	end
 	readyAt[spellId] = now + spell.Cooldown
+	notifyPress(action, true)
 
 	if spell.Kind == "Shield" then
 		EffectsController.shield(localPlayer.UserId, character, spellId)
@@ -143,6 +155,13 @@ local function cast(spellId: string)
 	local aimPoint = getAimPoint(origin, spell.Range)
 	request(spellId, aimPoint)
 	EffectsController.launch(localPlayer.UserId, lastCastId, spellId, origin, (aimPoint - origin).Unit)
+	CameraFeel.add(FeelConfig.Cast)
+	Haptics.play("Tap")
+end
+
+-- Avisa cada vez que se pide un hechizo y si se pudo lanzar.
+function InputController.onPressed(callback: (string, boolean) -> ())
+	table.insert(pressCallbacks, callback)
 end
 
 -- Segundos que faltan para poder lanzar de nuevo.
@@ -156,7 +175,7 @@ function InputController.start()
 	local context = ReplicatedStorage:WaitForChild("Inputs"):WaitForChild("CombatContext")
 	for _, slot in CombatConfig.Loadout do
 		context:WaitForChild(slot.Action).Pressed:Connect(function()
-			cast(Loadout.get(localPlayer, slot.Action))
+			cast(slot.Action, Loadout.get(localPlayer, slot.Action))
 		end)
 	end
 

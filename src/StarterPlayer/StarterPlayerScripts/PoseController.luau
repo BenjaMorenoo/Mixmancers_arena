@@ -1,12 +1,13 @@
 --!strict
 -- Animaciones: postura con varita, lanzamientos, victoria y derrota. Cada una
 -- es una lista de poses de la parte superior del cuerpo que se mezcla con las
--- de Roblox, así que nunca detiene las piernas.
+-- de Roblox, así que nunca detiene las piernas. Un golpe además dobla el torso.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local FeelConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("FeelConfig"))
 local RoundRules = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RoundRules"))
 
 -- Giro de cada articulación en grados (X, Y, Z). En los hombros, X sube el brazo
@@ -22,12 +23,15 @@ type Rig = {
 	cast: Playing?,
 	mood: Playing?,
 	moodWeight: number,
+	flinch: { axis: Vector3, time: number }?,
 }
 
 local V = Vector3.new
 local JOINTS = {
 	"Waist", "Neck", "RightShoulder", "RightElbow", "RightWrist", "LeftShoulder", "LeftElbow", "LeftWrist",
 }
+-- Parte del golpe que dobla cada articulación.
+local FLINCH_JOINTS = { Waist = 1, Neck = 0.6 }
 local BLEND_SPEED = 8
 -- Más lejos que esto no se calculan poses.
 local MAX_DISTANCE = 150
@@ -186,6 +190,15 @@ function PoseController.cast(character: Model, name: string, startTime: number?)
 	end
 end
 
+-- Dobla el torso hacia donde va el golpe. Se suma a lo que esté haciendo.
+function PoseController.flinch(character: Model, direction: Vector3)
+	local rig = getRig(character)
+	local push = character:GetPivot():VectorToObjectSpace(direction * Vector3.new(1, 0, 1))
+	if rig and push.Magnitude > 0.01 then
+		rig.flinch = { axis = Vector3.yAxis:Cross(push).Unit, time = 0 }
+	end
+end
+
 -- "Victory", "Defeat" o nil para volver a lo normal.
 function PoseController.setMood(character: Model, name: string?)
 	local rig = getRig(character)
@@ -211,6 +224,13 @@ local function updateRig(character: Model, rig: Rig, dt: number)
 	if mood then
 		mood.time = (mood.time + dt) % mood.clip.duration
 	end
+	local flinch = rig.flinch
+	if flinch then
+		flinch.time += dt
+		if flinch.time >= FeelConfig.Flinch.Time or not isAlive then
+			rig.flinch, flinch = nil, nil
+		end
+	end
 	-- Sin evaluar, Transform conserva lo del cuadro anterior y se acumularía.
 	if rig.animator.EvaluationThrottled then
 		return
@@ -233,6 +253,12 @@ local function updateRig(character: Model, rig: Rig, dt: number)
 			if degrees then
 				transform = transform:Lerp(toCFrame(degrees), getWeight(cast))
 			end
+		end
+		if flinch and FLINCH_JOINTS[name] then
+			-- Golpe seco y vuelta suave.
+			local force = math.min(1, flinch.time / 0.04) * (1 - flinch.time / FeelConfig.Flinch.Time) ^ 2
+			local angle = math.rad(FeelConfig.Flinch.Angle) * FLINCH_JOINTS[name] * force
+			transform = CFrame.fromAxisAngle(flinch.axis, angle) * transform
 		end
 		joint.Transform = transform
 	end

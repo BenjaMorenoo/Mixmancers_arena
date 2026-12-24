@@ -11,6 +11,7 @@ local CombatConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChi
 local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig"))
 local RoundRules = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RoundRules"))
 local SpellMath = require(ReplicatedStorage.Shared:WaitForChild("SpellMath"))
+local CameraFeel = require(script.Parent:WaitForChild("CameraFeel"))
 local ComboEffects = require(script.Parent:WaitForChild("ComboEffects"))
 local Options = require(script.Parent:WaitForChild("Options"))
 
@@ -164,7 +165,11 @@ local function update(dt: number, lookAction: InputAction)
 	local distance = if blocked then blocked.Distance else offset.Magnitude
 	local position = pivot + offset.Unit * distance
 
-	camera.CFrame = rotation + position
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local side = if humanoid then humanoid.MoveDirection:Dot(rotation.RightVector) else 0
+	local feel, fieldOfView = CameraFeel.update(dt, side, distance)
+	camera.CFrame = (rotation + position) * feel
+	camera.FieldOfView = fieldOfView
 	camera.Focus = CFrame.new(pivot)
 	faceAim(character)
 	setHidden(if distance < HIDE_DISTANCE then character else nil)

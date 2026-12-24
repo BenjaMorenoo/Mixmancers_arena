@@ -5,6 +5,7 @@
 -- Los bloques de setup_place siguen ahí, invisibles: son los que chocan y frenan
 -- hechizos. Los modelos van encima, sin colisión, a la medida de cada bloque.
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local ServerStorage = game:GetService("ServerStorage")
 
@@ -42,6 +43,13 @@ local function stand(name, cframe, scale)
 	return piece
 end
 
+-- Adorno sin sombra propia, que es lo que más cuesta en celular.
+local function adorn(name, cframe, scale)
+	local piece = stand(name, cframe, scale or 1)
+	piece.CastShadow = false
+	return piece
+end
+
 -- Relleno liso, para que no se vea a través de las juntas.
 local function solid(size, cframe)
 	local part = Instance.new("Part")
@@ -66,6 +74,64 @@ local function light(parent, color, range, brightness)
 	source.Range = range
 	source.Brightness = brightness
 	source.Parent = parent
+end
+
+local function lamp(cframe, range, brightness)
+	light(adorn("farol", cframe), CRYSTAL_COLORS[1], range, brightness)
+end
+
+-- DecorController lo gira en la pantalla de cada jugador.
+local function spin(piece, speed)
+	piece:SetAttribute("SpinSpeed", speed)
+	CollectionService:AddTag(piece, "Spin")
+end
+
+-- Modelo que acompaña a un grupo de bloques, que quedan invisibles.
+local function figure(model, name, cframe)
+	local old = model:FindFirstChild("Figure")
+	if old then
+		old:Destroy()
+	end
+	for _, block in model:GetChildren() do
+		if block:IsA("BasePart") then
+			block.Transparency = 1
+			block.CastShadow = false
+		end
+	end
+	local piece = adorn(name, cframe)
+	piece.Name = "Figure"
+	piece.Parent = model
+end
+
+-- Motas de luz que flotan en toda la zona.
+local function motes(size, center, rate)
+	local part = Instance.new("Part")
+	part.Name = "Motes"
+	part.Size = size
+	part.Position = center
+	part.Transparency = 1
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Parent = art
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	emitter.Color = ColorSequence.new(CRYSTAL_COLORS[1], CRYSTAL_COLORS[2])
+	emitter.LightEmission = 1
+	emitter.Size = NumberSequence.new(0.35)
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.3, 0.3),
+		NumberSequenceKeypoint.new(0.7, 0.3),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	emitter.Lifetime = NumberRange.new(6, 9)
+	emitter.Speed = NumberRange.new(0.4, 1.2)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Rate = rate
+	emitter.Parent = part
 end
 
 -- Losas de 1 stud de alto cuya cara de arriba queda en `top`.
@@ -191,6 +257,14 @@ local SKINS = {
 	SpellSelector = function(block)
 		place("libro_atril", block.Size, CFrame.lookAlong(block.Position, V(1, 0, 0)))
 	end,
+	ShopStand = function(block)
+		adorn("puesto_tienda", CFrame.lookAlong(block.Position - V(0, block.Size.Y / 2, 0), V(-1, 0, 0)))
+	end,
+	-- Hundido un poco: no choca, y así no tapa los pies.
+	Spawn = function(block)
+		local scale = block.Size.X / 6
+		adorn("circulo_aparicion", block.CFrame * CFrame.new(0, 0.45 - 0.2 * scale, 0), scale)
+	end,
 }
 
 local function dress(model, decorate)
@@ -237,6 +311,12 @@ dress(workspace.Arena, function()
 		{ V(38, -4, -108), 0.8, "telescopio_caido" },
 		{ V(-40, 3, 112), 2.7, "estante_roto" },
 		{ V(102, 5, 58), 1.9, "columna_rota" },
+		{ V(112, 14, 6), 0.9, "arco_entero" },
+		{ V(-116, 10, -8), 4.0, "estante_entero" },
+		{ V(4, 8, -118), 3.4, "arco_roto" },
+		{ V(-78, -2, -104), 5.2, "columna_entera" },
+		{ V(44, 10, 116), 0.4, "columna_rota" },
+		{ V(-92, 16, 96), 2.4, "libro_atril" },
 	} do
 		local base = CFrame.new(info[1]) * CFrame.Angles(math.rad(8), info[2], math.rad(-6))
 		place("piso_16", V(18, 2, 18), base * CFrame.new(0, -1, 0))
@@ -245,14 +325,64 @@ dress(workspace.Arena, function()
 		glow.Color = CRYSTAL_COLORS[2]
 		glow.Material = Enum.Material.Glass
 	end
-	-- Islas vacías en el horizonte
+	-- Islas y planetas en el horizonte
 	for _, info in {
 		{ "isla_grande", V(-60, -14, -255), 0.6 },
 		{ "isla_mediana", V(235, 4, -70), 2.2 },
 		{ "isla_chica", V(-205, 16, 95), 4.1 },
+		{ "isla_chica", V(150, 30, -160), 1.1, 0.8 },
+		{ "isla_chica", V(165, -16, 120), 3.0 },
+		{ "isla_chica", V(-165, -10, -110), 5.3, 0.9 },
+		{ "isla_chica", V(60, 34, 190), 0.4, 0.8 },
+		{ "isla_mediana", V(-110, 8, 235), 5.0 },
+		{ "isla_mediana", V(90, -30, -260), 3.7, 0.9 },
+		{ "isla_mediana", V(-290, 40, -40), 0.9 },
+		{ "planeta", V(270, 150, -330), 0.5, 2.6 },
+		{ "planeta", V(-340, 120, 240), 2.6, 1.6 },
 	} do
-		stand(info[1], CFrame.new(info[2]) * CFrame.Angles(0, info[3], 0), 1).CastShadow = false
+		local piece = adorn(info[1], CFrame.new(info[2]) * CFrame.Angles(0, info[3], 0), info[4])
+		if info[1] == "planeta" then
+			spin(piece, 0.03)
+		end
 	end
+	-- Lo que sigue va pegado a muros o es bajo o delgado: que nadie lo confunda con
+	-- cobertura, porque los hechizos lo atraviesan.
+	for _, block in workspace.Arena.Screens:GetChildren() do
+		if block.Name == "Screen" then -- mirando al centro
+			adorn("estandarte", block.CFrame * CFrame.new(0, -4.2, -1.02))
+		end
+	end
+	for turn = 0, 3 do
+		for _, x in { -25, 25 } do
+			lamp(CFrame.Angles(0, turn * math.pi / 2, 0) * CFrame.new(x, 0, 78), 18, 1.2)
+		end
+	end
+	for _, info in {
+		-- posición del borde de abajo y dirección a la que mira
+		{ V(18.05, 1.9, 12), V(1, 0, 0) },
+		{ V(18.05, 1.9, -12), V(1, 0, 0) },
+		{ V(-18.05, 1.9, 12), V(-1, 0, 0) },
+		{ V(-18.05, 1.9, -12), V(-1, 0, 0) },
+		{ V(-4, 1.9, 18.05), V(0, 0, 1) },
+		{ V(4, 1.9, -18.05), V(0, 0, -1) },
+		{ V(-4.5, 1.9, 61.95), V(0, 0, -1) },
+		{ V(4.5, 1.9, 61.95), V(0, 0, -1) },
+		{ V(1.5, 1.9, -49.05), V(0, 0, -1) },
+		{ V(7, 1.9, -46.95), V(0, 0, 1) },
+	} do
+		adorn("enredadera", CFrame.lookAlong(info[1], info[2]))
+	end
+	for index, spot in {
+		V(20.5, 0, 16), V(-20.5, 0, -16), V(-9, 0, -45), V(12.5, 0, -50), V(-31, 0, -57), V(33.5, 0, -72),
+		V(40, 0, -36), V(59, 0, -39), V(48, 0, -16), V(37, 0, -1), V(57, 0, 3), V(46, 0, 20), V(65, 0, 23),
+		V(52, 0, 36), V(-66, 0, 38), V(-48, 0, 37), V(-27, 0, -30), V(-40, 0, 66), V(41, 0, 66),
+	} do
+		adorn("hongos", CFrame.new(spot) * CFrame.Angles(0, index * 2.3, 0), 0.9 + index % 3 * 0.15)
+	end
+	adorn("alfombra", CFrame.new(0, 16, 0), 0.75)
+	adorn("alfombra", CFrame.new(-40, 0, 27.5), 0.75)
+	spin(adorn("planetario", CFrame.new(0, 30, 0), 2), 0.25)
+	motes(V(170, 24, 170), V(0, 13, 0), 24)
 end)
 
 dress(workspace.Lobby, function()
@@ -264,21 +394,85 @@ dress(workspace.Lobby, function()
 			furniture.CanCollide = true
 		end
 	end
-	stand("telescopio_entero", origin * CFrame.new(20, 0, -24) * CFrame.Angles(0, math.rad(150), 0), 1).CanCollide = true
+	stand("telescopio_entero", origin * CFrame.new(24, 0, -22.5) * CFrame.Angles(0, math.rad(150), 0), 1).CanCollide = true
 	stand("libros_pila", origin * CFrame.new(-27, 0, -2), 0.6)
 	stand("libros_pila", origin * CFrame.new(27, 0, 11), 0.6)
 	for index, spot in { V(-24, 0, -25), V(24, 0, 24), V(-24, 0, 24) } do
 		local glow = stand("cristal_mediano", origin * CFrame.new(spot), 1)
 		glow.Color = CRYSTAL_COLORS[index]
 		glow.Material = Enum.Material.Glass
-		light(glow, glow.Color, 22, 1.5)
+		light(glow, glow.Color, 16, 0.7)
 	end
+	-- Los bloques de los muñecos siguen siendo los que reciben los hechizos.
+	for _, dummy in workspace.Lobby.Dummies:GetChildren() do
+		figure(dummy, "muneco_practica", dummy.Body.CFrame * CFrame.new(0, -dummy.Body.Size.Y / 2, 0))
+	end
+	-- ShopUI viste las partes invisibles del maniquí; la madera es solo el cuerpo.
+	local feet = workspace.Lobby.ShopStand.Position + V(0, workspace.Lobby.ShopStand.Size.Y / 2, 0)
+	figure(workspace.Lobby.Mannequin, "maniqui", CFrame.lookAlong(feet, V(-1, 0, 0)))
+	-- La pizarra sigue siendo el bloque, donde LobbyUI escribe; el modelo es el marco.
+	workspace.Lobby.Leaderboard.Color = Color3.fromRGB(28, 40, 48)
+	adorn("pizarra", workspace.Lobby.Leaderboard.CFrame * CFrame.new(0, -5, 0))
+	-- Muros
+	local back, left, right = CFrame.Angles(0, math.pi, 0), CFrame.Angles(0, -math.pi / 2, 0), CFrame.Angles(0, math.pi / 2, 0)
+	for _, info in {
+		{ "ventanal", V(-14, 4.5, -29.95), back },
+		{ "ventanal", V(0, 4.5, -29.95), back },
+		{ "ventanal", V(14, 4.5, -29.95), back },
+		{ "ventanal", V(-31.95, 3, -4), left },
+		{ "ventanal", V(31.95, 3, -4), right },
+		{ "estandarte", V(-7, 6, -29.95), back },
+		{ "estandarte", V(7, 6, -29.95), back },
+		{ "estandarte", V(-20, 6, 29.95), CFrame.identity },
+		{ "estandarte", V(20, 6, 29.95), CFrame.identity },
+		{ "estandarte", V(-31.95, 5, -21.5), left },
+		{ "estandarte", V(31.95, 5, -21.5), right },
+		{ "enredadera", V(-31.95, 12, 10.5), left },
+		{ "enredadera", V(31.95, 12, 10.5), right },
+		{ "enredadera", V(-31.95, 12, -13), left },
+		{ "enredadera", V(31.95, 12, -13), right },
+	} do
+		adorn(info[1], origin * CFrame.new(info[2]) * info[3])
+	end
+	-- Piso
+	adorn("alfombra", origin * CFrame.new(0, 0, 7))
+	adorn("mesa_alquimia", origin * CFrame.new(-14, 0, -28) * back).CanCollide = true
+	adorn("caldero", origin * CFrame.new(-7, 0, -27)).CanCollide = true
+	for _, side in { 1, -1 } do
+		lamp(origin * CFrame.new(side * 10, 0, 7) * CFrame.Angles(0, side * math.pi / 2, 0), 14, 0.5)
+		lamp(origin * CFrame.new(side * 21.5, 0, 22) * CFrame.Angles(0, side * math.pi / 4, 0), 14, 0.5)
+	end
+	for index, spot in { V(-27.5, 0, -24), V(19, 0, -28.5), V(27, 0, 22), V(-22, 0, 27), V(-29, 0, 0.5) } do
+		adorn("hongos", origin * CFrame.new(spot) * CFrame.Angles(0, index * 2.3, 0))
+	end
+	-- Cielo: por encima de los muros
+	spin(adorn("planetario", origin * CFrame.new(0, 16, 2), 1.3), 0.25)
+	-- Por fuera: la isla que la sostiene y un techo de torre en cada esquina
+	adorn("isla_lobby", origin * CFrame.new(0, -2, 0))
+	-- Zócalo dentro de los muros: sin él, el pasto se ve por debajo.
+	for _, side in { 1, -1 } do
+		solid(V(67, 3, 1), origin * CFrame.new(0, -0.5, side * 31))
+		solid(V(1, 3, 61), origin * CFrame.new(side * 33, -0.5, 0))
+	end
+	for _, x in { -32, 32 } do
+		for _, z in { -30, 30 } do
+			adorn("tejado", origin * CFrame.new(x, 18, z), 1.3)
+		end
+	end
+	for _, info in {
+		{ "planeta", V(70, 95, 215), 0.7, 1.6 },
+		{ "isla_chica", V(-85, 38, 85), 1.0, 0.9 },
+		{ "isla_chica", V(120, 42, 30), 2.7, 1 },
+		{ "isla_chica", V(-125, 46, -30), 4.4, 1 },
+		{ "isla_mediana", V(20, 62, -190), 0.6, 1 },
+	} do
+		local piece = adorn(info[1], origin * CFrame.new(info[2]) * CFrame.Angles(0, info[3], 0), info[4])
+		if info[1] == "planeta" then
+			spin(piece, 0.03)
+		end
+	end
+	motes(V(60, 16, 56), V(0, 9, 600), 8)
 end)
-
-for _, dummy in workspace.Lobby.Dummies:GetChildren() do
-	dummy.Body.Color = Color3.fromRGB(150, 105, 70)
-	dummy.Head.Color = Color3.fromRGB(215, 175, 115)
-end
 
 ----------------------------------------------------------------------
 -- Noche violeta. Sin resplandor ni desenfoque, que cuestan en celular.

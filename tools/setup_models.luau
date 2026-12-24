@@ -9,7 +9,7 @@ local ServerStorage = game:GetService("ServerStorage")
 -- Los que usa el juego mientras corre.
 local ASSETS = {
 	Wand = 124897634813429,
-	WizardHat = 104488990802414,
+	WizardHat = 87803788735051,
 	Cape = 105407416109573,
 	IceLance = 87704503553621,
 	ArcaneShield = 106168376256083,
@@ -26,6 +26,9 @@ local ASSETS = {
 	StoneWall = 128468021966688,
 	StoneWallCracked = 105450776256193,
 	AstralLeap = 114411217167986,
+	-- Teletransporte del destello: donde estaba y donde llega
+	BlinkOut = 97391922105708,
+	BlinkIn = 115298464703113,
 	-- Cosméticos de la tienda; ver CosmeticConfig
 	WandMoon = 113111042790556,
 	WandEmber = 118145715940779,
@@ -60,6 +63,23 @@ local ARENA_PIECES = {
 	isla_chica = 127218891492525,
 	isla_mediana = 114847279371905,
 	isla_grande = 97132862218013,
+	circulo_aparicion = 140665968362164,
+	pizarra = 135367383498513,
+	muneco_practica = 96902504174437,
+	farol = 112536954666353,
+	estandarte = 107526791688018,
+	alfombra = 92267002889627,
+	mesa_alquimia = 133339279342930,
+	caldero = 87396845422518,
+	planetario = 76216296274501,
+	hongos = 73900917539751,
+	enredadera = 88688289835351,
+	ventanal = 128651177463218,
+	planeta = 98545941806846,
+	maniqui = 100178638096952,
+	puesto_tienda = 79708001019932,
+	tejado = 74099730121662,
+	isla_lobby = 73431355013686,
 }
 
 local function import(parent, folderName, list)
@@ -124,6 +144,8 @@ for _, name in {
 	"Gust",
 	"GustTrail",
 	"AstralLeap",
+	"BlinkOut",
+	"BlinkIn",
 	"StoneWall",
 	"StoneWallCracked",
 } do

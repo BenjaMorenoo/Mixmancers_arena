@@ -5,21 +5,27 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 
 local RoundConfig = require(ReplicatedStorage:WaitForChild("Config"):WaitForChild("RoundConfig"))
 local ComboConfig = require(ReplicatedStorage.Config:WaitForChild("ComboConfig"))
 local CosmeticConfig = require(ReplicatedStorage.Config:WaitForChild("CosmeticConfig"))
+local FeelConfig = require(ReplicatedStorage.Config:WaitForChild("FeelConfig"))
 local SpellConfig = require(ReplicatedStorage.Config:WaitForChild("SpellConfig"))
 local RoundRules = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RoundRules"))
 
 local localPlayer = Players.LocalPlayer
 local gui = script.Parent
-local SoundController = require(localPlayer:WaitForChild("PlayerScripts"):WaitForChild("SoundController"))
+local playerScripts = localPlayer:WaitForChild("PlayerScripts")
+local CameraFeel = require(playerScripts:WaitForChild("CameraFeel"))
+local Haptics = require(playerScripts:WaitForChild("Haptics"))
+local SoundController = require(playerScripts:WaitForChild("SoundController"))
 
 local DARK = Color3.fromRGB(25, 22, 35)
 local WHITE = Color3.new(1, 1, 1)
 local GOLD = Color3.fromRGB(255, 205, 80)
 local VIOLET = Color3.fromRGB(120, 90, 180)
+local RED = Color3.fromRGB(255, 90, 80)
 local MARGIN = 8
 local TOP_HEIGHT = 68
 local PODIUM_HEIGHT = 274
@@ -30,6 +36,11 @@ local NOTICE_TIME = 4
 -- Orden en pantalla de los tres primeros, y altura del escalón de cada puesto.
 local PODIUM = { 2, 1, 3 }
 local STEP_HEIGHTS = { 84, 56, 36 }
+-- Segundos entre la subida de un puesto y la del siguiente.
+local STEP_DELAY = 0.35
+local COIN_COUNT_TIME = 0.6
+local START_TIME = 0.9
+local POP = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
 local function create(className: string, properties: { [string]: any }): any
 	local instance = Instance.new(className)
@@ -58,6 +69,12 @@ local function createText(parent: Instance, size: number, properties: { [string]
 	return label
 end
 
+-- Aparece más grande y vuelve a su tamaño.
+local function pop(scale: UIScale, from: number)
+	scale.Scale = from
+	TweenService:Create(scale, POP, { Scale = 1 }):Play()
+end
+
 -- Tiempo y líder
 local top = create("Frame", {
 	Name = "Timer",
@@ -69,7 +86,13 @@ local top = create("Frame", {
 	Parent = gui,
 })
 round(top, 10)
-local timeText = createText(top, 26, { Name = "Time", Size = UDim2.new(1, 0, 0, 32) })
+local timeText = createText(top, 26, {
+	Name = "Time",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0, 16),
+	Size = UDim2.new(1, 0, 0, 32),
+})
+local timeScale = create("UIScale", { Parent = timeText })
 local leaderText = createText(top, 14, {
 	Name = "Leader",
 	Position = UDim2.fromOffset(6, 30),
@@ -92,10 +115,38 @@ local coins = createText(gui, 13, {
 	TextColor3 = GOLD,
 })
 round(coins, 8)
-local function updateCoins()
+local coinsScale = create("UIScale", { Parent = coins })
+local lastCoins = (localPlayer:GetAttribute("Coins") :: number?) or 0
+local shownCoins, coinsFrom, coinsAge = lastCoins, lastCoins, math.huge
+
+local function writeCoins()
 	local hasFailed = localPlayer:GetAttribute("DataState") == "Failed"
-	coins.Text = `{localPlayer:GetAttribute("Coins") or 0} monedas` .. (if hasFailed then "\nsin guardar" else "")
+	coins.Text = `{shownCoins} monedas` .. (if hasFailed then "\nsin guardar" else "")
 	coins.Size = UDim2.fromOffset(112, if hasFailed then 42 else 26)
+end
+
+-- Lo ganado se cuenta en pantalla; un gasto o la carga inicial se ven de una vez.
+local function updateCoins()
+	local current = (localPlayer:GetAttribute("Coins") :: number?) or 0
+	local state = localPlayer:GetAttribute("DataState")
+	if current > lastCoins and (state == "Ready" or state == "Failed") then
+		coinsFrom, coinsAge = shownCoins, 0
+		pop(coinsScale, 1.25)
+		SoundController.playLocal("Coin")
+	elseif current ~= lastCoins then
+		shownCoins, coinsAge = current, math.huge
+	end
+	lastCoins = current
+	writeCoins()
+end
+
+local function countCoins(dt: number)
+	if coinsAge < COIN_COUNT_TIME then
+		coinsAge += dt
+		local progress = math.min(1, coinsAge / COIN_COUNT_TIME)
+		shownCoins = math.round(coinsFrom + (lastCoins - coinsFrom) * progress)
+		writeCoins()
+	end
 end
 localPlayer:GetAttributeChangedSignal("Coins"):Connect(updateCoins)
 localPlayer:GetAttributeChangedSignal("DataState"):Connect(updateCoins)
@@ -132,6 +183,8 @@ local noticeDetail = createText(notice, 14, {
 	Size = UDim2.new(1, 0, 0, 18),
 })
 local waitingNotices: { Notice } = {}
+local NOTICE_SHOWN = UDim2.new(0.5, 0, 0, 84)
+local NOTICE_HIDDEN = UDim2.new(0.5, 0, 0, 30)
 
 local function showNotice(title: string, name: string, detail: string)
 	table.insert(waitingNotices, { title = title, name = name, detail = detail })
@@ -142,6 +195,9 @@ local function showNotice(title: string, name: string, detail: string)
 	while #waitingNotices > 0 do
 		local item = table.remove(waitingNotices, 1) :: Notice
 		noticeTitle.Text, noticeName.Text, noticeDetail.Text = item.title, item.name, item.detail
+		notice.Position = NOTICE_HIDDEN
+		TweenService:Create(notice, POP, { Position = NOTICE_SHOWN }):Play()
+		Haptics.play("Hit")
 		local character = localPlayer.Character
 		if character then
 			SoundController.play("Discovery", character:GetPivot().Position)
@@ -159,10 +215,11 @@ local countdownText = createText(gui, 90, {
 	Name = "Countdown",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.3),
-	Size = UDim2.fromOffset(300, 100),
+	Size = UDim2.fromOffset(600, 100),
 	TextStrokeTransparency = 0.4,
 	Visible = false,
 })
+local countdownScale = create("UIScale", { Parent = countdownText })
 
 -- Registro de eliminaciones
 local feed = create("Frame", {
@@ -208,6 +265,10 @@ local function addToFeed(data: any)
 	})
 	create("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = entry })
 	round(entry, 6)
+	-- Entra iluminada, y más si es propia.
+	local color = entry.BackgroundColor3
+	entry.BackgroundColor3 = color:Lerp(WHITE, if isOwn then 0.7 else 0.35)
+	TweenService:Create(entry, TweenInfo.new(0.5), { BackgroundColor3 = color }):Play()
 	table.insert(feedEntries, entry)
 	if #feedEntries > FEED_LIMIT then
 		(table.remove(feedEntries, 1) :: TextLabel):Destroy()
@@ -234,12 +295,14 @@ local podium = create("Frame", {
 create("UISizeConstraint", { MaxSize = Vector2.new(460, PODIUM_HEIGHT), Parent = podium })
 round(podium, 14)
 local podiumScale = create("UIScale", { Parent = podium })
+local placedScale = 1
 -- Al centro, pero siempre bajo el tiempo. Si no cabe, se achica.
 local function placePodium()
 	local height = gui.AbsoluteSize.Y
 	local top = MARGIN * 2 + TOP_HEIGHT
-	podiumScale.Scale = math.clamp((height - top - MARGIN / 2) / PODIUM_HEIGHT, 0.5, 1)
-	local centered = height / 2 + 20 - PODIUM_HEIGHT * podiumScale.Scale / 2
+	placedScale = math.clamp((height - top - MARGIN / 2) / PODIUM_HEIGHT, 0.5, 1)
+	podiumScale.Scale = placedScale
+	local centered = height / 2 + 20 - PODIUM_HEIGHT * placedScale / 2
 	podium.Position = UDim2.new(0.5, 0, 0, math.max(top, centered))
 end
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(placePodium)
@@ -269,6 +332,7 @@ local podiumSteps = create("Frame", {
 	Position = UDim2.fromOffset(12, 40),
 	Size = UDim2.new(1, -24, 0, 180),
 	BackgroundTransparency = 1,
+	ClipsDescendants = true,
 	Parent = podium,
 })
 
@@ -305,14 +369,24 @@ local function showResults(standings: { any })
 		if standing then
 			local height = STEP_HEIGHTS[standing.place]
 			local isWinner = standing.place == 1 and standing.kills > 0
-			local x = (column - 0.5) / #PODIUM
+			-- Cada puesto sube desde abajo; el primero, al final.
+			local x = 0.5
+			local place = create("Frame", {
+				Name = "Place",
+				Position = UDim2.fromScale((column - 1) / #PODIUM, 1),
+				Size = UDim2.fromScale(1 / #PODIUM, 1),
+				BackgroundTransparency = 1,
+				Parent = podiumSteps,
+			})
+			local rise = TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out, 0, false, (#PODIUM - index) * STEP_DELAY)
+			TweenService:Create(place, rise, { Position = UDim2.fromScale((column - 1) / #PODIUM, 0) }):Play()
 			local base = create("Frame", {
 				Name = "Step",
 				AnchorPoint = Vector2.new(0.5, 1),
 				Position = UDim2.fromScale(x, 1),
-				Size = UDim2.new(0.3, 0, 0, height),
+				Size = UDim2.new(0.9, 0, 0, height),
 				BackgroundColor3 = if isWinner then GOLD else VIOLET,
-				Parent = podiumSteps,
+				Parent = place,
 			})
 			round(base, 6)
 			createText(base, 24, {
@@ -320,10 +394,10 @@ local function showResults(standings: { any })
 				Text = tostring(standing.place),
 				TextColor3 = if isWinner then DARK else WHITE,
 			})
-			createText(podiumSteps, 13, {
+			createText(place, 13, {
 				AnchorPoint = Vector2.new(0.5, 1),
 				Position = UDim2.new(x, 0, 1, -height - 2),
-				Size = UDim2.new(0.32, 0, 0, 18),
+				Size = UDim2.new(0.96, 0, 0, 18),
 				Text = `{standing.name} · {standing.kills}`,
 			})
 			local portrait = create("ImageLabel", {
@@ -332,12 +406,14 @@ local function showResults(standings: { any })
 				Size = UDim2.fromOffset(64, 64),
 				BackgroundColor3 = Color3.fromRGB(60, 55, 80),
 				Image = `rbxthumb://type=AvatarHeadShot&id={standing.userId}&w=150&h=150`,
-				Parent = podiumSteps,
+				Parent = place,
 			})
 			round(portrait, 32)
 		end
 	end
 	podium.Visible = true
+	podiumScale.Scale = placedScale * 0.8
+	TweenService:Create(podiumScale, POP, { Scale = placedScale }):Play()
 end
 
 ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("RoundEvent").OnClientEvent:Connect(
@@ -399,13 +475,49 @@ local function formatTime(seconds: number): string
 	return string.format("%d:%02d", whole // 60, whole % 60)
 end
 
-local function update()
+local lastTick: number? = nil
+local startedAt = -math.huge
+
+RoundRules.onPhaseChanged(function(phase)
+	lastTick = nil
+	if phase == "Round" and localPlayer:GetAttribute("Zone") == "Arena" then
+		startedAt = os.clock()
+		pop(countdownScale, 1.6)
+		CameraFeel.add(FeelConfig.RoundStart)
+		SoundController.playLocal("Countdown", 1.5, 1.5)
+		Haptics.play("Kill")
+	end
+end)
+
+-- Un golpe de campana por segundo en la cuenta regresiva y al final de la ronda.
+local function updateTicks(phase: string, remaining: number?)
+	local second = if remaining then math.ceil(remaining) else nil
+	local isFinal = phase == "Round" and second ~= nil and second <= FeelConfig.FinalSeconds and second > 0
+	timeText.TextColor3 = if isFinal then RED else WHITE
+	if second == lastTick then
+		return
+	end
+	lastTick = second
+	if phase == "Countdown" and second and second > 0 and second <= RoundConfig.CountdownTime then
+		pop(countdownScale, 1.6)
+		SoundController.playLocal("Countdown")
+		Haptics.play("Tap")
+	elseif isFinal then
+		pop(timeScale, 1.3)
+		SoundController.playLocal("Countdown", 1.25, 0.4)
+	end
+end
+
+local function update(dt: number)
+	countCoins(dt)
 	local phase = RoundRules.getPhase()
 	local remaining = RoundRules.getRemaining()
 	local isCountdown = phase == "Countdown"
 
-	countdownText.Visible = isCountdown and remaining ~= nil
-	countdownText.Text = tostring(math.max(1, math.ceil(remaining or 0)))
+	updateTicks(phase, remaining)
+	local hasStarted = phase == "Round" and os.clock() - startedAt < START_TIME
+	countdownText.Visible = hasStarted or (isCountdown and remaining ~= nil)
+	countdownText.Text = if hasStarted then "¡A pelear!" else tostring(math.max(1, math.ceil(remaining or 0)))
 	if phase ~= "Results" then
 		podium.Visible = false
 		podiumCoins.Text = ""

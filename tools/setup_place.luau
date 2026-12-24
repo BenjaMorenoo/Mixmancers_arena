@@ -268,6 +268,9 @@ for _, side in { 1, -1 } do
 	block(lobby, "Wall", V(2, 18, 60), origin + V(side * 33, 9, 0), 95)
 	block(lobby, "Column", V(3, 18, 3), origin + V(side * 29, 9, 27), 130)
 	block(lobby, "Column", V(3, 18, 3), origin + V(side * 29, 9, -27), 130)
+	-- Capa invisible delante de los muros: aleja la cámara de los adornos que cuelgan.
+	block(lobby, "Trim", V(64, 18, 1.5), origin + V(0, 9, side * 29.25), 95).Transparency = 1
+	block(lobby, "Trim", V(1.5, 18, 60), origin + V(side * 31.25, 9, 0), 95).Transparency = 1
 end
 
 local lobbySpawns = create("Folder", { Name = "Spawns", Parent = lobby })
@@ -278,7 +281,7 @@ for _, x in { -15, -5, 5, 15 } do
 end
 
 -- LobbyUI dibuja la tabla sobre la cara que mira a la sala.
-block(lobby, "Leaderboard", V(24, 8, 0.5), origin + V(0, 12.5, 29.5), 40)
+block(lobby, "Leaderboard", V(24, 8, 0.5), origin + V(0, 13.5, 29.5), 40)
 
 local book = block(lobby, "SpellSelector", V(4, 4, 4), origin + V(-22, 2, -6), 150)
 book.Color = Color3.fromRGB(120, 90, 180)
@@ -301,21 +304,42 @@ for _, x in { -14, 0, 14 } do
 	dummy.PrimaryPart = body
 	local billboard = create("BillboardGui", {
 		Name = "HealthDisplay",
-		Size = UDim2.fromScale(4, 1.5),
-		StudsOffset = V(0, 2, 0),
+		Size = UDim2.fromScale(5.5, 1.5),
+		StudsOffset = V(0, 2.65, 0), -- por encima del sombrero
 		Parent = head,
 	})
-	create("TextLabel", {
-		Name = "HealthLabel",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
-		TextScaled = true,
-		TextColor3 = Color3.new(1, 1, 1),
-		TextStrokeTransparency = 0.4,
-		Text = "100",
+	local bar = create("Frame", {
+		Name = "HealthBar",
+		Position = UDim2.fromScale(0.1, 0.52),
+		Size = UDim2.fromScale(0.8, 0.44),
+		BackgroundColor3 = Color3.fromRGB(35, 28, 52),
+		BorderSizePixel = 0,
 		Parent = billboard,
 	})
+	create("Frame", {
+		Name = "HealthFill",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.fromRGB(70, 165, 90),
+		BorderSizePixel = 0,
+		Parent = bar,
+	})
+	for _, info in {
+		{ "Title", billboard, UDim2.fromScale(1, 0.5), "Muñeco de práctica" },
+		{ "HealthLabel", bar, UDim2.fromScale(1, 1), "Vida 100/100" }, -- lo actualiza DummyService
+	} do
+		create("TextLabel", {
+			Name = info[1],
+			Size = info[3],
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			TextScaled = true,
+			TextColor3 = Color3.new(1, 1, 1),
+			TextStrokeTransparency = 0.4,
+			ZIndex = 2,
+			Text = info[4],
+			Parent = info[2],
+		})
+	end
 end
 
 -- Tienda: un maniquí sobre una tarima. ShopUI lo viste en la pantalla de cada uno.
@@ -334,7 +358,7 @@ create("ProximityPrompt", {
 local sign = create("BillboardGui", {
 	Name = "Sign",
 	Size = UDim2.fromScale(5, 1.2),
-	StudsOffset = V(0, 8.5, 0),
+	StudsOffset = V(0, 12.6, 0), -- por encima del toldo
 	Parent = stand,
 })
 create("TextLabel", {
@@ -349,6 +373,7 @@ create("TextLabel", {
 })
 -- Lo que choca es este bloque; el maniquí es solo para verse.
 block(lobby, "ShopBlocker", V(3, 6, 3), origin + V(22, 4, 2), 60).Transparency = 1
+block(lobby, "ShopBlocker", V(0.5, 10, 7), origin + V(25.1, 6, 2), 60).Transparency = 1 -- telón
 
 local mannequin = Players:CreateHumanoidModelFromDescriptionAsync(
 	Instance.new("HumanoidDescription"),

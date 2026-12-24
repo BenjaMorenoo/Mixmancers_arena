@@ -1,6 +1,6 @@
 --!strict
--- Opciones del jugador: partículas, destellos y sensibilidad. El servidor guarda
--- las que cambia y las devuelve como atributos Option_<nombre>.
+-- Opciones del jugador: partículas, destellos, sacudida y sensibilidad. El servidor
+-- guarda las que cambia y las devuelve como atributos Option_<nombre>.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,6 +9,7 @@ local UserInputService = game:GetService("UserInputService")
 export type Values = {
 	Particles: number, -- fracción de partículas que se dibuja
 	ReduceFlashes: boolean,
+	Shake: number, -- fuerza de la sacudida de cámara; con 0 tampoco vibra
 	Sensitivity: number, -- multiplica la de cada control
 }
 
@@ -21,6 +22,7 @@ local Options = {
 	values = {
 		Particles = if isTouch then 0.5 else 1,
 		ReduceFlashes = false,
+		Shake = 1,
 		Sensitivity = 1,
 	} :: Values,
 }

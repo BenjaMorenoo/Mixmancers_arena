@@ -1,6 +1,7 @@
 --!strict
--- Reproduce los sonidos de SoundConfig en un punto del mundo. Cada sonido tiene
--- unas pocas voces que se reutilizan; si faltan, se corta la más antigua.
+-- Reproduce los sonidos de SoundConfig, en un punto del mundo o solo para este
+-- jugador. Cada uno tiene unas pocas voces que se reutilizan; si faltan, se corta
+-- la más antigua.
 
 local ContentProvider = game:GetService("ContentProvider")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,6 +14,7 @@ local ATTENUATION = { [0] = 1, [15] = 1, [50] = 0.45, [100] = 0.12, [160] = 0 }
 
 type Voice = { place: Attachment, player: AudioPlayer, startedAt: number }
 
+local random = Random.new()
 local holder: Part
 local voices: { [string]: { Voice } } = {}
 
@@ -25,21 +27,30 @@ local function createVoice(name: string): Voice
 	local player = Instance.new("AudioPlayer")
 	player.Asset = `rbxassetid://{config.Options[config.Choice]}`
 	player.Parent = place
-	local emitter = Instance.new("AudioEmitter")
-	emitter:SetDistanceAttenuation(ATTENUATION)
-	emitter.Parent = place
+	local output: Instance
+	if config.Local then
+		output = Instance.new("AudioDeviceOutput")
+	else
+		local emitter = Instance.new("AudioEmitter")
+		emitter:SetDistanceAttenuation(ATTENUATION)
+		output = emitter
+	end
+	output.Parent = place
 	local wire = Instance.new("Wire")
 	wire.SourceInstance = player
-	wire.TargetInstance = emitter
+	wire.TargetInstance = output
 	wire.Parent = place
 	place.Parent = holder
 	return { place = place, player = player, startedAt = 0 }
 end
 
 -- `pitch` y `volume` multiplican los valores de SoundConfig.
-function SoundController.play(name: string, position: Vector3, pitch: number?, volume: number?)
+local function playVoice(name: string, position: Vector3?, pitch: number?, volume: number?)
 	local config = SoundConfig[name]
 	local pool = voices[name]
+	if not pool then
+		return -- la interfaz puede pedir uno antes de start
+	end
 	local chosen: Voice? = nil
 	for _, voice in pool do
 		if not voice.player.IsPlaying then
@@ -55,11 +66,23 @@ function SoundController.play(name: string, position: Vector3, pitch: number?, v
 	end
 	local voice = chosen :: Voice
 	voice.startedAt = os.clock()
-	voice.place.WorldPosition = position
+	if position then
+		voice.place.WorldPosition = position
+	end
 	voice.player.PlaybackSpeed = config.PlaybackSpeed * (pitch or 1)
 	voice.player.Volume = config.Volume * (volume or 1)
-	voice.player.TimePosition = 0
+	voice.player.TimePosition = config.Start or 0
 	voice.player:Play()
+end
+
+-- Cada vez suena apenas distinto, para que repetir un hechizo no canse.
+function SoundController.play(name: string, position: Vector3, pitch: number?, volume: number?)
+	playVoice(name, position, (pitch or 1) * random:NextNumber(0.95, 1.05), volume)
+end
+
+-- Para los sonidos con Local en SoundConfig.
+function SoundController.playLocal(name: string, pitch: number?, volume: number?)
+	playVoice(name, nil, pitch, volume)
 end
 
 function SoundController.start()

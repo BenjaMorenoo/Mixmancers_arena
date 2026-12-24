@@ -24,6 +24,9 @@ local OPTIONS: { [string]: (any) -> boolean } = {
 	ReduceFlashes = function(value)
 		return type(value) == "boolean"
 	end,
+	Shake = function(value)
+		return type(value) == "number" and value >= 0 and value <= 1
+	end,
 	Sensitivity = function(value)
 		return type(value) == "number" and value >= 0.5 and value <= 2
 	end,

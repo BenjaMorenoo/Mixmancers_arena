@@ -75,6 +75,8 @@ Las capas usan el mismo `Offset` que la básica. Los tres sombreros, también el
 | muro_piedra | 494 | 500 | 12 × 3,5 × 9,4 | centro del muro, a 4 studs del piso |
 | muro_piedra_agrietado | 580 | 600 | 12 × 3,7 × 9,4 | igual que el entero |
 | impulso_astral | 352 | 500 | radio 3,5 × 5,7 | piso, entre los pies |
+| destello_salida | 624 | 700 | 5,5 × 0,5 × 6,4 | piso, entre los pies; mira hacia donde viajó |
+| destello_llegada | 212 | 700 | radio 3,5 × 1,8 | piso, entre los pies |
 
 | Pieza | Número | Nombre en `ReplicatedStorage/Assets` |
 | --- | --- | --- |
@@ -85,11 +87,38 @@ Las capas usan el mismo `Offset` que la básica. Los tres sombreros, también el
 | muro_piedra | 128468021966688 | StoneWall |
 | muro_piedra_agrietado | 105450776256193 | StoneWallCracked |
 | impulso_astral | 114411217167986 | AstralLeap |
+| destello_salida | 97391922105708 | BlinkOut |
+| destello_llegada | 115298464703113 | BlinkIn |
 
 - **Muro:** calza con las cinco piedras de `WallService` (12 × 8 × 2, con sus anchos y altos) y baja 1,5 studs bajo el piso. Los escombros sobresalen hasta 0,9 studs por lado y no chocan: el modelo es solo visual y las piedras invisibles dan la colisión. No hay que ajustarlo a 12 × 8 × 2, porque se deformaría. El agrietado pasa de 500 triángulos por las grietas de ambas caras. Las puntas gastadas dejan libre parte de la esquina superior, donde el bloque que choca sigue existiendo.
 - **Formas, para no depender del color:** rayo, vetas quebradas que se ramifican; ráfaga, brazos curvos en espiral; hielo, placa con púas; fuego, placas con llamas.
 - **En Studio:** llevan la textura `paleta_hechizos_256`. Con Neon se ven casi igual, así que usan SmoothPlastic; el brillo viene de las luces y chispas del código.
 - `rastro_rafaga` e `impulso_astral` giran sobre su eje vertical, y el impulso crece hacia arriba (`ComboEffects` y `EffectsController`).
+- **Destello** (`crear_destello.py`, textura `paleta_destello_256`): la puerta queda donde estaba el jugador, gira y se cierra; el sello se abre a los pies donde llega y es bajo para no taparlo.
+
+## Puntos de aparición, pizarra, muñecos y adornos
+
+| Archivo (`fbx/`) | Triángulos | Medidas en studs (ancho × fondo × alto) | Número |
+| --- | --- | --- | --- |
+| circulo_aparicion | 606 | 6 × 6 × 0,5 | 140665968362164 |
+| pizarra (marco, hueco de 24 × 8) | 1.024 | 26,9 × 2,3 × 13,4 | 135367383498513 |
+| muneco_practica | 1.060 | 4,2 × 2,5 × 7 | 96902504174437 |
+| farol | 300 | 1,4 × 2,5 × 7,3 | 112536954666353 |
+| estandarte | 230 | 5,5 × 0,6 × 8,4 | 107526791688018 |
+| alfombra | 212 | 15 × 10 × 0,3 | 92267002889627 |
+| mesa_alquimia | 672 | 6,1 × 2,6 × 4,3 | 133339279342930 |
+| caldero | 415 | 2,9 × 2,9 × 2,7 | 87396845422518 |
+| planetario | 824 | 7,9 × 7,9 × 3,3 | 76216296274501 |
+| hongos | 304 | 2,4 × 2,5 × 1,3 | 73900917539751 |
+| enredadera | 478 | 4,7 × 0,4 × 5,9 | 88688289835351 |
+| ventanal | 369 | 7,4 × 1 × 11 | 128651177463218 |
+| planeta | 1.600 | 33 × 35 × 20 | 98545941806846 |
+| maniqui | 991 | 3,8 × 1,9 × 5,4 | 100178638096952 |
+| puesto_tienda | 1.208 | 7,4 × 7,2 × 12 | 79708001019932 |
+| tejado | 286 | 8,6 × 8,2 × 14,7 | 74099730121662 |
+| isla_lobby | 3.899 | 151 × 151 × 64 | 73431355013686 |
+
+Usan la paleta de la arena y van en `ServerStorage/ArenaPieces`; `setup_art.luau` dice dónde se pone cada una. En la arena ninguna choca ni frena hechizos. El texto de la pizarra lo escribe `LobbyUI` sobre el bloque `Leaderboard`; el modelo es solo el marco. Los muñecos reciben los hechizos en sus bloques invisibles.
 
 ## Al importar
 
@@ -103,4 +132,4 @@ Las capas usan el mismo `Offset` que la básica. Los tres sombreros, también el
 
 ## Rehacer
 
-`crear_modelos.py` genera las mallas y texturas, `crear_efectos.py` las de los rastros y el vapor, `crear_cosmeticos_islas.py` las de los cosméticos y las islas, `crear_hechizos.py` las de los hechizos de la etapa 5, `revisar_exportar.py` revisa y exporta, `crear_vistas.py`, `crear_vistas_2.py` y `crear_vistas_3.py` hacen las imágenes. Se ejecutan dentro de Blender.
+`crear_modelos.py` genera las mallas y texturas, `crear_efectos.py` las de los rastros y el vapor, `crear_cosmeticos_islas.py` las de los cosméticos y las islas, `crear_hechizos.py` las de los hechizos de la etapa 5, `crear_ambiente.py` las de los puntos de aparición, la pizarra, los muñecos y los adornos, `revisar_exportar.py` revisa y exporta, `crear_vistas.py`, `crear_vistas_2.py`, `crear_vistas_3.py` y `crear_vistas_4.py` hacen las imágenes. Se ejecutan dentro de Blender.

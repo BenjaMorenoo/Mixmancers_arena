@@ -335,14 +335,14 @@ def sombrero():
                 else V((r * math.cos(a), r * oval * math.sin(a), dz)) for a in A]
 
     # ala superior, canto dorado, ala inferior e interior
-    rows = [rim(.42, .5), rim(.64, .05), rim(1.1, -.06), rim(1.62, -.05), rim(1.68, .0), rim(1.62, .05), rim(1.1, .05), rim(.74, .05)]
+    rows = [rim(.5, .5), rim(.76, .05), rim(1.14, -.06), rim(1.62, -.05), rim(1.68, .0), rim(1.62, .05), rim(1.14, .05), rim(.86, .05)]
     rows = [[V((q.x, q.y, q.z)) for q in r] for r in rows]
     cols = [INDIGO, INDIGO, INDIGO, GOLD, GOLD, VIOLET, VIOLET]
     vs = [.1, .25, .4, .6, .85, .55, .42, .3]
     # recorrido de dentro hacia fuera por abajo: invierte el giro del techo interior
     p.loft(rows, cols, INDIGO, None, None, vs)
     # cono con punta doblada
-    spine = [((0, 0, .05), .74, 0), ((0, 0, .32), .72, 0), ((0, 0, .34), .67, 0), ((0, .03, .78), .53, .1), ((0, .1, .86), .5, .14), ((.02, .16, 1.28), .37, .3),
+    spine = [((0, 0, .05), .86, 0), ((0, 0, .34), .85, 0), ((0, 0, .36), .8, 0), ((0, .03, .78), .64, .1), ((0, .1, .86), .57, .14), ((.02, .16, 1.28), .37, .3),
              ((.04, .26, 1.4), .37, .5), ((.08, .5, 1.72), .24, .95), ((.12, .66, 1.76), .235, 1.35), ((.2, 1.0, 1.72), .11, 1.8), ((.26, 1.24, 1.5), 1e-7, 2.2)]
     rings = []
     for c, r, tilt in spine:
@@ -350,8 +350,8 @@ def sombrero():
         rings.append([V(c) + m @ V((r * math.cos(a), r * math.sin(a), 0)) for a in A])
     p.loft(rings, [GOLD, GOLD] + [VIOLET] * 8, None, None, None, [.45, .7, .5, .55, .38, .62, .48, .72, .55, .8, .95])
     # hebilla de cristal al frente
-    p.hexa([(-.17, -.76, .02), (.17, -.76, .02), (-.17, -.6, .02), (.17, -.6, .02), (-.17, -.74, .38), (.17, -.74, .38), (-.17, -.6, .38), (.17, -.6, .38)], GOLD, "f", yp=None, yn="p", b=.05, d=.03, jitter=0)
-    p.tube((0, -.79, .2), (0, -1, 0), [(0, .1, CYAN), (.08, 0, CYAN)], 6, vs=[.5, .95])
+    p.hexa([(-.17, -.89, .02), (.17, -.89, .02), (-.17, -.73, .02), (.17, -.73, .02), (-.17, -.88, .38), (.17, -.88, .38), (-.17, -.73, .38), (.17, -.73, .38)], GOLD, "f", yp=None, yn="p", b=.05, d=.03, jitter=0)
+    p.tube((0, -.92, .2), (0, -1, 0), [(0, .1, CYAN), (.08, 0, CYAN)], 6, vs=[.5, .95])
     return p
 
 

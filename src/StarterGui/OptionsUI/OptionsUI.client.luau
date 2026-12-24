@@ -1,5 +1,5 @@
 --!strict
--- Panel de opciones: partículas, destellos y sensibilidad.
+-- Panel de opciones: partículas, destellos, sacudida y sensibilidad.
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -23,6 +23,7 @@ local ROW_HEIGHT = 58
 local ROWS = {
 	{ option = "Particles", title = "Partículas", choices = { { "Pocas", 0.25 }, { "Medias", 0.5 }, { "Todas", 1 } } },
 	{ option = "ReduceFlashes", title = "Destellos", choices = { { "Reducidos", true }, { "Normales", false } } },
+	{ option = "Shake", title = "Sacudida y vibración", choices = { { "No", 0 }, { "Suave", 0.5 }, { "Normal", 1 } } },
 	{
 		option = "Sensitivity",
 		title = "Sensibilidad",

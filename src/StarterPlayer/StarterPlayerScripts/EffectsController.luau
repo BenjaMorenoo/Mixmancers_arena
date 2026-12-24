@@ -2,6 +2,7 @@
 -- Dibuja hechizos y pide su sonido y su animación. Es solo visual: nada de aquí
 -- decide daño. Las piezas se reutilizan en vez de crearse en cada lanzamiento.
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -35,11 +36,8 @@ local BURST_TIME = 0.22
 -- real, que sale del cuerpo.
 local MERGE_DISTANCE = 14
 local MAX_TIP_OFFSET = 8
-local GHOST_TIME = 0.45
 -- Radianes que gira la ráfaga sobre su recorrido por cada stud que avanza.
 local GUST_SPIN = 0.25
-local SWIRL_TIME = 0.6
-local SWIRL_SPIN = 9 -- radianes por segundo
 -- Lo que ya avanzó la animación cuando el servidor avisa de un lanzamiento.
 local REMOTE_CAST_TIME = 0.14
 
@@ -66,8 +64,9 @@ type Splash = { place: Attachment, emitters: { [string]: ParticleEmitter }, ligh
 type Bubble = { sphere: Part, dome: BasePart?, character: Model, remaining: number }
 type Frost = { emitter: ParticleEmitter, remaining: number }
 type Charge = { part: Part, character: Model, age: number, duration: number }
-type Swirl = { part: MeshPart, size: Vector3, pivot: CFrame, feet: Vector3, age: number }
-type Ghost = { model: Model, parts: { Part }, age: number, grows: boolean }
+type Figure = { name: string, part: MeshPart, size: Vector3, pivot: CFrame, base: CFrame, age: number }
+-- Tamaño, giro en radianes y transparencia según el avance (0 a 1).
+type FigureMotion = { time: number, pose: (progress: number) -> (Vector3, number, number) }
 
 local localPlayer = Players.LocalPlayer
 local folder: Folder
@@ -76,15 +75,13 @@ local arenaParams: RaycastParams
 local flights: { [string]: Flight } = {}
 local bursts: { Burst } = {}
 local charges: { Charge } = {}
-local ghosts: { Ghost } = {}
-local swirls: { Swirl } = {}
+local figures: { Figure } = {}
 local bubbles: { [number]: Bubble } = {}
 local frosts: { [Model]: Frost } = {}
 local splashes: { Splash } = {}
 local freeShots: { [string]: { Shot } } = {}
 local freeGlows: { Part } = {}
-local freeGhosts: { Ghost } = {}
-local freeSwirls: { Swirl } = {}
+local freeFigures: { [string]: { Figure } } = {}
 local freeSpheres: { Part } = {}
 local freeDomes: { BasePart } = {}
 local freeFrosts: { ParticleEmitter } = {}
@@ -392,7 +389,7 @@ local function createSplash(): Splash
 end
 
 -- Suelta partículas de una vez en un punto. `counts` dice cuántas de cada tipo.
-local function splash(position: Vector3, color: Color3, counts: { [string]: number }, brightness: number?)
+function EffectsController.splash(position: Vector3, color: Color3, counts: { [string]: number }, brightness: number?)
 	local now = os.clock()
 	local chosen: Splash? = nil
 	for _, item in splashes do
@@ -415,6 +412,8 @@ local function splash(position: Vector3, color: Color3, counts: { [string]: numb
 		emit(item.emitters[kind], count)
 	end
 end
+
+local splash = EffectsController.splash
 
 local function burst(position: Vector3, color: Color3, size: number?)
 	-- Con destellos reducidos quedan solo las partículas.
@@ -442,49 +441,65 @@ local function showImpact(spellId: string, position: Vector3)
 end
 
 ----------------------------------------------------------------------
--- Silueta del destello
+-- Figuras del destello y del salto astral
 ----------------------------------------------------------------------
 
-local GHOST_PARTS = {
-	{ size = Vector3.new(1.2, 1.2, 1.2), offset = Vector3.new(0, 4.6, 0) },
-	{ size = Vector3.new(2, 2, 1), offset = Vector3.new(0, 3, 0) },
-	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(-1.5, 3, 0) },
-	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(1.5, 3, 0) },
-	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(-0.5, 1, 0) },
-	{ size = Vector3.new(0.9, 2, 0.9), offset = Vector3.new(0.5, 1, 0) },
+local FIGURES: { [string]: FigureMotion } = {
+	-- Remolino que se estira hacia arriba y se cierra hasta desaparecer.
+	AstralLeap = {
+		time = 0.6,
+		pose = function(progress)
+			local width = math.min(1, progress * 5) * (1 - progress ^ 3)
+			return Vector3.new(width, 0.3 + 1.2 * math.sqrt(progress), width),
+				progress * 5.4,
+				math.max(0, progress * 2 - 1)
+		end,
+	},
+	-- Puerta que queda donde estaba el jugador: aparece, gira y se cierra en una línea.
+	BlinkOut = {
+		time = 0.55,
+		pose = function(progress)
+			local open = math.min(1, 0.5 + progress * 5)
+			local closing = math.max(0, (progress - 0.35) / 0.65)
+			return Vector3.new(open * (1 - closing ^ 2), open + 0.15 * closing, 1), closing ^ 2 * math.pi, 0
+		end,
+	},
+	-- Sello a los pies: se abre de golpe y sus puntas se hunden en el piso.
+	BlinkIn = {
+		time = 0.6,
+		pose = function(progress)
+			local open = 1 - (1 - math.min(1, progress * 3)) ^ 2
+			local width = 0.35 + 0.65 * open + 0.1 * progress
+			return Vector3.new(width, 1.25 * (1 - progress ^ 2), width), progress * 1.6, math.max(0, progress * 2.5 - 1.5)
+		end,
+	},
 }
 
-local function showGhost(center: Vector3, facing: Vector3, color: Color3, grows: boolean)
-	local ghost = table.remove(freeGhosts)
-	if not ghost then
-		local model = Instance.new("Model")
-		local parts = {}
-		for index, info in GHOST_PARTS do
-			local shape = if index == 1 then Enum.PartType.Ball else Enum.PartType.Block
-			local part = createPart(shape, info.size, Enum.Material.Neon)
-			part.Parent = model
-			table.insert(parts, part)
+-- Muestra una figura con su origen en `base`. Si falta su modelo no dibuja nada:
+-- quedan las partículas.
+local function showFigure(name: string, base: CFrame)
+	local pool = freeFigures[name]
+	local figure = pool and table.remove(pool)
+	if not figure then
+		local part = cloneAsset(name)
+		if not part then
+			return
 		end
-		model.Parent = folder
-		ghost = { model = model, parts = parts, age = 0, grows = grows }
+		figure = { name = name, part = part, size = part.Size, pivot = part.PivotOffset, base = base, age = 0 }
 	end
-	local item = ghost :: Ghost
+	local item = figure :: Figure
+	item.base = base
 	item.age = 0
-	item.grows = grows
-	local base = CFrame.lookAlong(center - Vector3.new(0, 3, 0), facing)
-	for index, part in item.parts do
-		part.Color = color
-		part.CFrame = base * CFrame.new(GHOST_PARTS[index].offset)
-	end
-	table.insert(ghosts, item)
+	table.insert(figures, item)
 end
 
 local function showBlink(casterId: number, spellId: string, from: Vector3, to: Vector3)
 	local color = SpellConfig[spellId].Color
 	local offset = (to - from) * Vector3.new(1, 0, 1)
 	local facing = if offset.Magnitude > 0.1 then offset.Unit else Vector3.zAxis
-	showGhost(from, facing, color, false)
-	showGhost(to, facing, color, true)
+	local feet = Vector3.new(0, 3, 0)
+	showFigure("BlinkOut", CFrame.lookAlong(from - feet, facing))
+	showFigure("BlinkIn", CFrame.lookAlong(to - feet, facing))
 	splash(from, color, { Sparks = 14, Mist = 6 })
 	splash(to, color, { Sparks = 20 })
 	SoundController.play("Blink", from)
@@ -520,28 +535,9 @@ local function showWallEnd(spellId: string, cframe: CFrame, isBroken: boolean)
 	SoundController.play(spellId, cframe.Position, 1.3, if isBroken then 1 else 0.5)
 end
 
--- Remolino que sube desde los pies. Devuelve false si falta su modelo.
-local function showSwirl(spellId: string, feet: Vector3): boolean
-	local swirl = table.remove(freeSwirls)
-	if not swirl then
-		local part = cloneAsset(spellId)
-		if not part then
-			return false
-		end
-		swirl = { part = part, size = part.Size, pivot = part.PivotOffset, feet = feet, age = 0 }
-	end
-	local item = swirl :: Swirl
-	item.feet = feet
-	item.age = 0
-	table.insert(swirls, item)
-	return true
-end
-
 local function showLeap(casterId: number, spellId: string, from: Vector3)
 	local color = SpellConfig[spellId].Color
-	if not showSwirl(spellId, from - Vector3.new(0, 3, 0)) then
-		showGhost(from, Vector3.zAxis, color, false)
-	end
+	showFigure(spellId, CFrame.new(from - Vector3.new(0, 3, 0)))
 	splash(from - Vector3.new(0, 2.5, 0), color, { Sparks = 24, Mist = 10 })
 	SoundController.play(spellId, from)
 	local player = Players:GetPlayerByUserId(casterId)
@@ -813,45 +809,24 @@ local function updateCharges(dt: number)
 	end
 end
 
-local function updateGhosts(dt: number)
-	for index = #ghosts, 1, -1 do
-		local item = ghosts[index]
+local function updateFigures(dt: number)
+	for index = #figures, 1, -1 do
+		local item = figures[index]
+		local motion = FIGURES[item.name]
 		item.age += dt
-		local progress = item.age / GHOST_TIME
-		if progress >= 1 then
-			for _, part in item.parts do
-				part.CFrame = PARKED
-			end
-			table.insert(freeGhosts, item)
-			table.remove(ghosts, index)
-		else
-			-- La de llegada se borra antes, para no tapar al personaje.
-			local shown = if item.grows then progress * 2 else progress
-			for _, part in item.parts do
-				part.Transparency = math.min(1, 0.25 + 0.75 * shown)
-			end
-		end
-	end
-end
-
-local function updateSwirls(dt: number)
-	for index = #swirls, 1, -1 do
-		local item = swirls[index]
-		item.age += dt
-		local progress = item.age / SWIRL_TIME
+		local progress = item.age / motion.time
 		if progress >= 1 then
 			item.part.CFrame = PARKED
-			table.insert(freeSwirls, item)
-			table.remove(swirls, index)
+			freeFigures[item.name] = freeFigures[item.name] or {}
+			table.insert(freeFigures[item.name], item)
+			table.remove(figures, index)
 		else
-			-- Se estira hacia arriba y se cierra hasta desaparecer. PivotOffset no
-			-- crece con el tamaño, así que se escala aquí.
-			local width = math.min(1, progress * 5) * (1 - progress ^ 3)
-			local scale = Vector3.new(width, 0.3 + 1.2 * math.sqrt(progress), width)
-			local origin = CFrame.new(item.feet) * CFrame.Angles(0, item.age * SWIRL_SPIN, 0)
+			-- PivotOffset no crece con el tamaño, así que se escala aquí.
+			local scale, angle, transparency = motion.pose(progress)
+			local origin = item.base * CFrame.Angles(0, angle, 0)
 			item.part.Size = (item.size * scale):Max(Vector3.one * 0.05)
 			item.part.CFrame = origin * (CFrame.new(item.pivot.Position * scale) * item.pivot.Rotation):Inverse()
-			item.part.Transparency = math.max(0, progress * 2 - 1)
+			item.part.Transparency = transparency
 		end
 	end
 end
@@ -900,6 +875,15 @@ function EffectsController.start()
 	anchor.Name = "Anchor"
 	anchor.Transparency = 1
 
+	-- Un modelo que se pide recién al lanzar llega tarde y el primer hechizo no se
+	-- ve. Las figuras duran poco, así que además se dibujan una vez fuera de la vista.
+	task.spawn(function()
+		ContentProvider:PreloadAsync({ ReplicatedStorage:WaitForChild("Assets") })
+		for name in FIGURES do
+			showFigure(name, PARKED)
+		end
+	end)
+
 	ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SpellEffect").OnClientEvent:Connect(
 		function(kind: string, data: any)
 			if kind == "Launch" then
@@ -930,8 +914,7 @@ function EffectsController.start()
 		updateFlights(dt)
 		updateBursts(dt)
 		updateCharges(dt)
-		updateGhosts(dt)
-		updateSwirls(dt)
+		updateFigures(dt)
 		updateBubbles(dt)
 		updateFrosts(dt)
 	end)

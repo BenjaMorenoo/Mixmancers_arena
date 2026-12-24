@@ -372,7 +372,7 @@ local function createCell(row: number, x: number, width: number, alignment: Enum
 		Size = UDim2.fromScale(width, 1 / (BOARD_ROWS + 1)),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
-		TextSize = 30,
+		TextSize = 36,
 		TextColor3 = if row == 0 then GOLD else WHITE,
 		TextXAlignment = alignment,
 		TextTruncate = Enum.TextTruncate.AtEnd,
