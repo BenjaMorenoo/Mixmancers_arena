@@ -1,0 +1,2 @@
+-- Vacío a propósito: reemplaza la regeneración automática de Roblox.
+-- La vida la maneja ServerScriptService/HealthService.

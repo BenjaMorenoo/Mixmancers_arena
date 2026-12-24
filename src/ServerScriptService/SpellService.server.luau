@@ -1,0 +1,180 @@
+--!strict
+-- Valida cada lanzamiento, simula el proyectil y aplica el daño.
+-- Del cliente solo se usa el punto al que apunta; el origen y la dirección los
+-- calcula el servidor.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local CombatConfig = require(ReplicatedStorage.Config.CombatConfig)
+local SpellConfig = require(ReplicatedStorage.Config.SpellConfig)
+local SpellMath = require(ReplicatedStorage.Shared.SpellMath)
+local HealthService = require(script.Parent.HealthService)
+
+-- El punto apuntado se mide desde la cámara, algo más lejos que el alcance.
+local AIM_DISTANCE_MARGIN = 20
+
+local castSpell = ReplicatedStorage.Remotes.CastSpell
+local spellEffect = ReplicatedStorage.Remotes.SpellEffect
+
+type Caster = {
+	readyAt: { [string]: number },
+	tokens: number,
+	lastRequest: number,
+}
+
+type Projectile = {
+	caster: Player,
+	castId: number,
+	spell: SpellConfig.Spell,
+	position: Vector3,
+	direction: Vector3,
+	remaining: number,
+}
+
+local casters: { [Player]: Caster } = {}
+local projectiles: { Projectile } = {}
+local arenaParams = SpellMath.getArenaParams()
+
+local function getCaster(player: Player): Caster
+	local caster = casters[player]
+	if not caster then
+		caster = { readyAt = {}, tokens = CombatConfig.MaxRequestsPerSecond, lastRequest = os.clock() }
+		casters[player] = caster
+	end
+	return caster
+end
+
+local function consumeRequest(caster: Caster, now: number): boolean
+	local limit = CombatConfig.MaxRequestsPerSecond
+	caster.tokens = math.min(limit, caster.tokens + (now - caster.lastRequest) * limit)
+	caster.lastRequest = now
+	if caster.tokens < 1 then
+		return false
+	end
+	caster.tokens -= 1
+	return true
+end
+
+-- Dirección desde el origen real hacia el punto apuntado, o nil si no es válida.
+-- NaN no supera ninguna comparación, así que también queda descartado.
+local function getDirection(origin: Vector3, aimPoint: Vector3, range: number): Vector3?
+	local offset = aimPoint - origin
+	local distance = offset.Magnitude
+	if distance >= 1 and distance <= range + AIM_DISTANCE_MARGIN then
+		return offset / distance
+	end
+	return nil
+end
+
+local function isCastId(value: unknown): boolean
+	return type(value) == "number" and value >= 1 and value <= 2 ^ 31 and value % 1 == 0
+end
+
+castSpell.OnServerEvent:Connect(function(player: Player, spellId: unknown, aimPoint: unknown, castId: unknown)
+	-- Una solicitud ya en camino puede llegar después de PlayerRemoving.
+	if not player.Parent then
+		return
+	end
+	local now = os.clock()
+	local caster = getCaster(player)
+	if not consumeRequest(caster, now) then
+		return
+	end
+	if type(spellId) ~= "string" or typeof(aimPoint) ~= "Vector3" or not isCastId(castId) then
+		return
+	end
+	local spell = SpellConfig[spellId]
+	if not spell then
+		return
+	end
+
+	local character = HealthService.getLivingCharacter(player)
+	local origin = character and SpellMath.getCastOrigin(character)
+	local readyAt = caster.readyAt[spellId] or 0
+	if not origin or now < readyAt - CombatConfig.CooldownTolerance then
+		spellEffect:FireClient(player, "Rejected", {
+			castId = castId,
+			spellId = spellId,
+			remaining = math.max(0, readyAt - now),
+		})
+		return
+	end
+
+	local direction = getDirection(origin, aimPoint, spell.Range)
+	if not direction then
+		return
+	end
+
+	-- Se suma desde readyAt para que la tolerancia no acelere el ritmo.
+	caster.readyAt[spellId] = math.max(now, readyAt) + spell.Cooldown
+	HealthService.removeProtection(player)
+
+	table.insert(projectiles, {
+		caster = player,
+		castId = castId :: number,
+		spell = spell,
+		position = origin,
+		direction = direction,
+		remaining = spell.Range,
+	})
+	spellEffect:FireAllClients("Launch", {
+		casterId = player.UserId,
+		castId = castId,
+		spellId = spellId,
+		origin = origin,
+		direction = direction,
+	})
+end)
+
+-- Avanza un proyectil. Devuelve true cuando termina.
+local function step(projectile: Projectile, dt: number): boolean
+	local distance = math.min(projectile.spell.Speed * dt, projectile.remaining)
+	local displacement = projectile.direction * distance
+	local origin = projectile.position
+
+	local hitFraction: number? = nil
+	local victim: Player? = nil
+	local wall = workspace:Raycast(origin, displacement, arenaParams)
+	if wall then
+		hitFraction = wall.Distance / distance
+	end
+	for _, player in Players:GetPlayers() do
+		local character = if player ~= projectile.caster then HealthService.getLivingCharacter(player) else nil
+		local center = character and SpellMath.getHitboxCenter(character)
+		local fraction = center and SpellMath.segmentHitbox(origin, displacement, center)
+		if fraction and (not hitFraction or fraction < hitFraction) then
+			hitFraction = fraction
+			victim = player
+		end
+	end
+
+	if hitFraction then
+		local damage = if victim then HealthService.damage(victim, projectile.spell.Damage) else 0
+		spellEffect:FireAllClients("Impact", {
+			casterId = projectile.caster.UserId,
+			castId = projectile.castId,
+			position = origin + displacement * hitFraction,
+			victimId = if victim then victim.UserId else nil,
+			damage = damage,
+		})
+		return true
+	end
+
+	projectile.position = origin + displacement
+	projectile.remaining -= distance
+	return projectile.remaining <= 0
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	for index = #projectiles, 1, -1 do
+		if step(projectiles[index], dt) then
+			table.remove(projectiles, index)
+		end
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	casters[player] = nil
+end)
